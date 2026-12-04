@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@theme {
+  --color-surface: #0b1416;
+  --color-panel: #0f1a1c;
+  --color-card: #121d20;
+  --color-hover: #162629;
+  --color-border: #1e2f33;
+  --color-border-hover: #2a4247;
+  --color-handle: #334f55;
+  --color-mint: #50d2c1;
+  --color-mint-hover: #3fc2b1;
+  --color-red: #ed7088;
+  --color-amber: #f59e0b;
+  --color-ink: #e6f1f2;
+  --color-muted: #7d9296;
+  --color-gold: #c8a986;
+  --color-gold-ink: #edd1b0;
+  --color-gold-bg: #1a1510;
+  --color-gold-bg-end: #261e16;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #0b1416;
+    color: #e6f1f2;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}

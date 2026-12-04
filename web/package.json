@@ -1,0 +1,47 @@
+{
+  "name": "trading-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.2.2",
+    "@drift-labs/sdk": "2.156.0",
+    "@pm-amm/sdk": "^0.2.0",
+    "@pollar/core": "^0.12.0",
+    "@pollar/react": "^0.12.0",
+    "@pollar/solana-wallet-standard-adapter": "^0.12.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/wallet-adapter-base": "^0.9.23",
+    "@solana/wallet-adapter-react": "^0.15.35",
+    "@solana/wallet-adapter-react-ui": "^0.9.35",
+    "@solana/web3.js": "^1.95.3",
+    "@supabase/supabase-js": "^2.120.0",
+    "@velocity-exchange/sdk": "^0.27.0",
+    "border-beam": "^1.4.1",
+    "bs58": "^6.0.0",
+    "buffer": "^6.0.3",
+    "distortion-waves": "^0.1.0",
+    "events": "^3.3.0",
+    "lightweight-charts": "^5.3.0",
+    "metal-fx": "^2.0.11",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-resizable-panels": "^4.27.0",
+    "react-router-dom": "^7.18.7",
+    "thinking-orbs": "^0.3.2",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.2"
+  }
+}

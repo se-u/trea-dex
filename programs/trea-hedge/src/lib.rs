@@ -1,0 +1,144 @@
+use anchor_lang::prelude::*;
+
+pub mod constants;
+pub mod errors;
+pub mod instructions;
+pub mod pm_amm_cpi;
+pub mod state;
+
+use instructions::*;
+
+declare_id!("2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y");
+
+#[program]
+pub mod trea_hedge {
+    use super::*;
+
+    pub fn create_pyth_market(
+        ctx: Context<CreatePythMarket>,
+        market_id: u64,
+        end_ts: i64,
+        name: String,
+        initial_price_bps: u16,
+        feed_id: [u8; 32],
+        target_price: i64,
+        target_exponent: i32,
+        max_conf_bps: u16,
+        authority_funding_lamports: u64,
+    ) -> Result<()> {
+        instructions::create_pyth_market(
+            ctx,
+            market_id,
+            end_ts,
+            name,
+            initial_price_bps,
+            feed_id,
+            target_price,
+            target_exponent,
+            max_conf_bps,
+            authority_funding_lamports,
+        )
+    }
+
+    pub fn resolve_with_pyth(ctx: Context<ResolveWithPyth>) -> Result<()> {
+        instructions::resolve_with_pyth(ctx)
+    }
+
+    pub fn create_velocity_market(
+        ctx: Context<CreateVelocityMarket>,
+        market_id: u64,
+        expiry: i64,
+        name: String,
+        initial_price_bps: u16,
+        asset_code: u8,
+        target_price_e8: i64,
+        is_greater_or_equal: bool,
+        initial_liquidity_l0: u64,
+        authority_funding_lamports: u64,
+    ) -> Result<()> {
+        instructions::create_velocity_market(
+            ctx,
+            market_id,
+            expiry,
+            name,
+            initial_price_bps,
+            asset_code,
+            target_price_e8,
+            is_greater_or_equal,
+            initial_liquidity_l0,
+            authority_funding_lamports,
+        )
+    }
+
+    pub fn resolve_with_velocity_oracle(ctx: Context<ResolveWithVelocityOracle>) -> Result<()> {
+        instructions::resolve_with_velocity_oracle(ctx)
+    }
+
+    pub fn create_event_market(
+        ctx: Context<CreateEventMarket>,
+        market_id: u64,
+        expiry: i64,
+        name: String,
+        initial_price_bps: u16,
+        source_url: String,
+        condition_hash: [u8; 32],
+        event_yes_on_match: bool,
+        initial_liquidity_l0: u64,
+        authority_funding_lamports: u64,
+    ) -> Result<()> {
+        instructions::create_event_market(
+            ctx,
+            market_id,
+            expiry,
+            name,
+            initial_price_bps,
+            source_url,
+            condition_hash,
+            event_yes_on_match,
+            initial_liquidity_l0,
+            authority_funding_lamports,
+        )
+    }
+
+    pub fn resolve_with_zktls(
+        ctx: Context<ResolveWithZkTls>,
+        claim_info_hash: [u8; 32],
+        proof_signature: [u8; 64],
+        proof_payload: Vec<u8>,
+        condition_matched: bool,
+    ) -> Result<()> {
+        instructions::resolve_with_zktls(
+            ctx,
+            claim_info_hash,
+            proof_signature,
+            proof_payload,
+            condition_matched,
+        )
+    }
+
+    pub fn register_hedge_policy(
+        ctx: Context<RegisterHedgePolicy>,
+        perp_market_index: u16,
+        is_long: bool,
+        hedge_is_yes: bool,
+        entry_price: i64,
+        liquidation_price: i64,
+        hedge_stake_amount: u64,
+        escrow_bond_lamports: u64,
+    ) -> Result<()> {
+        instructions::register_hedge_policy(
+            ctx,
+            perp_market_index,
+            is_long,
+            hedge_is_yes,
+            entry_price,
+            liquidation_price,
+            hedge_stake_amount,
+            escrow_bond_lamports,
+        )
+    }
+
+    pub fn close_hedge_policy(ctx: Context<CloseHedgePolicy>) -> Result<()> {
+        instructions::close_hedge_policy(ctx)
+    }
+}

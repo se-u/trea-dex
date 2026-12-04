@@ -1,0 +1,136 @@
+import React from "react";
+import { TokenBadge } from "../ui/Icons";
+import { Badge, Card, TokenBadgeCard } from "../ui";
+import { decodeMarketName, marketState, type MarketListItem } from "../../lib/predictive";
+
+interface OutcomeCardProps {
+  market: MarketListItem;
+  isSelected?: boolean;
+  onSelect: () => void;
+  onPickOutcome?: (outcome: "yes" | "no") => void;
+}
+
+function inferBadgeSymbol(title: string): string {
+  const upper = title.toUpperCase();
+  if (upper.includes("BTC")) return "btc";
+  if (upper.includes("ETH")) return "eth";
+  if (upper.includes("NVDA")) return "nvda";
+  if (upper.includes("TSLA")) return "tsla";
+  if (upper.includes("AAPL")) return "aapl";
+  return "sol";
+}
+
+export const OutcomeCard: React.FC<OutcomeCardProps> = ({
+  market,
+  isSelected = false,
+  onSelect,
+  onPickOutcome,
+}) => {
+  const st = marketState(market.account);
+  const title = decodeMarketName(market.account.name as any, market.publicKey.toBase58());
+  const yesPct = Math.max(1, Math.min(99, Math.round(st.price * 100)));
+  const noPct = 100 - yesPct;
+  const yesMult = st.price > 0.01 ? 1 / st.price : 99;
+  const noMult = 1 - st.price > 0.01 ? 1 / (1 - st.price) : 99;
+  const tvlApprox = ((st.x + st.y) / 1_000_000) * 0.5;
+  const badge = inferBadgeSymbol(title);
+
+  return (
+    <Card
+      onClick={onSelect}
+      variant="card"
+      className={`flex cursor-pointer flex-col justify-between gap-3.5 p-4 transition-colors duration-150 ${
+        isSelected
+          ? "border-mint bg-mint/5"
+          : "hover:border-border-hover"
+      }`}
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-start gap-2.5">
+          <TokenBadgeCard className="mt-0.5">
+            <TokenBadge symbol={badge} />
+          </TokenBadgeCard>
+          <div>
+            <div className="text-sm font-semibold leading-snug text-ink">
+              {title}
+            </div>
+            <div className="mt-0.5 text-[11.5px] text-muted">
+              $PREDICT pm-AMM
+              {" · "}
+              {st.resolved ? "Resolved" : st.expired ? "Expired" : `${Math.ceil(st.secondsLeft / 60)}m left`}
+            </div>
+          </div>
+        </div>
+        {isSelected && (
+          <Badge variant="mint" className="shrink-0 px-2 text-[10px]">
+            Active
+          </Badge>
+        )}
+      </div>
+
+      {/* YES / NO Outcome Rows */}
+      <div className="flex flex-col gap-2.5">
+        {/* YES */}
+        <div className="flex items-center justify-between gap-3.5">
+          <div className="flex-1">
+            <div className="mb-1 text-xs font-medium text-ink">Yes</div>
+            <div className="h-[3px] w-full overflow-hidden rounded-full bg-hover">
+              <div className="h-full rounded-full bg-mint" style={{ width: `${yesPct}%` }} />
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            <span className="font-mono text-xs text-muted">
+              {yesMult.toFixed(2)}x
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect();
+                onPickOutcome?.("yes");
+              }}
+              className="w-[72px] cursor-pointer rounded-lg border border-mint/40 bg-mint/10 py-1.5 font-mono text-xs font-semibold text-mint transition-colors hover:bg-mint/20"
+            >
+              {yesPct}%
+            </button>
+          </div>
+        </div>
+
+        {/* NO */}
+        <div className="flex items-center justify-between gap-3.5">
+          <div className="flex-1">
+            <div className="mb-1 text-xs font-medium text-ink">No</div>
+            <div className="h-[3px] w-full overflow-hidden rounded-full bg-hover">
+              <div className="h-full rounded-full bg-red" style={{ width: `${noPct}%` }} />
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            <span className="font-mono text-xs text-muted">
+              {noMult.toFixed(2)}x
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect();
+                onPickOutcome?.("no");
+              }}
+              className="w-[72px] cursor-pointer rounded-lg border border-[#357a73] bg-[#132929] py-1.5 font-mono text-xs font-semibold text-[#50d2c1] transition-colors hover:bg-[#193636]"
+            >
+              {noPct}%
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div className="flex items-center justify-between pt-0.5 text-[11.5px] text-[#7d9296]">
+        <span className="font-mono">~${tvlApprox.toFixed(1)} pool depth</span>
+        <span className={`font-medium ${isSelected ? "text-[#50d2c1]" : "text-[#7d9296]"}`}>
+          {isSelected ? "Selected for Hedge" : "Select Market"}
+        </span>
+      </div>
+    </Card>
+  );
+};

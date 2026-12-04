@@ -1,0 +1,24 @@
+{
+  "claimData": {
+    "provider": "http",
+    "parameters": "{\"body\":\"\",\"method\":\"GET\",\"responseMatches\":[{\"type\":\"regex\",\"value\":\"\\\"usd\\\":(?<solUsd>[0-9.]+)\"}],\"responseRedactions\":[],\"url\":\"https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd\"}",
+    "owner": "0xb7d4308f38ef8c13daf0ad1ea34d0bf9607defe6",
+    "timestampS": 1796383604,
+    "context": "{\"extractedParameters\":{\"solUsd\":\"67.09\"},\"providerHash\":\"0x2b101e5433afd028f3cb1a17b877a1126fb58474a4ac0ce4beeb5c85b95721e3\"}",
+    "identifier": "0x4288b27fd15726bb3f29e1002115244ca4856508135316152ec14010ddbdd545",
+    "epoch": 1
+  },
+  "identifier": "0x4288b27fd15726bb3f29e1002115244ca4856508135316152ec14010ddbdd545",
+  "signatures": [
+    "0xe3b86b5b4568bd17099fcc73c2e44b71aad9a570e696a0c3dceb6715fbc34a8119c26bbcc2c07c891c35057f3a647d4248c31531f5544ec876580cab72b58a611c"
+  ],
+  "extractedParameterValues": {
+    "solUsd": "67.09"
+  },
+  "witnesses": [
+    {
+      "id": "0x244897572368eadf65bfbc5aec98d8e5443a9072",
+      "url": "wss://attestor.reclaimprotocol.org/ws"
+    }
+  ]
+}

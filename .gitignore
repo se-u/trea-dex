@@ -1,0 +1,25 @@
+node_modules/
+dist/
+.DS_Store
+target/
+.anchor/
+*.log
+test-ledger/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+!.env.example
+
+.data/
+*/.data/
+**/agent-wallets.json
+*.db
+*.sqlite*
+.beads/proxieddb/
+
+# Build & tool caches
+.turbo/
+.vite/
+.env.backup

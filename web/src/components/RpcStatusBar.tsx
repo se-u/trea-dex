@@ -1,0 +1,89 @@
+import { useEffect, useState } from "react";
+import { getActiveRpcPreset, RPC_PRESETS, setActiveRpcPreset, SOLANA_RPC_URL } from "../config";
+
+type RpcHealth = "checking" | "online" | "offline";
+
+export function RpcStatusBar() {
+  const active = getActiveRpcPreset();
+  const [health, setHealth] = useState<RpcHealth>("checking");
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function checkRpc() {
+      const start = performance.now();
+      try {
+        const res = await fetch(SOLANA_RPC_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" }),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as { result?: number; error?: unknown };
+        if (json.error || typeof json.result !== "number") throw new Error("RPC error");
+        if (!cancelled) {
+          setLatencyMs(Math.round(performance.now() - start));
+          setHealth("online");
+        }
+      } catch {
+        if (!cancelled) {
+          setLatencyMs(null);
+          setHealth("offline");
+        }
+      }
+    }
+
+    checkRpc();
+    const timer = window.setInterval(checkRpc, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleSwitch = (id: string) => {
+    if (id === active.id) return;
+    setActiveRpcPreset(id);
+    window.location.reload();
+  };
+
+  const dotClass =
+    health === "online"
+      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+      : health === "offline"
+      ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]"
+      : "bg-amber-400 animate-pulse";
+
+  const statusLabel =
+    health === "online"
+      ? latencyMs !== null
+        ? `Online · ${latencyMs}ms`
+        : "Online"
+      : health === "offline"
+      ? "Offline"
+      : "Checking...";
+  return (
+    <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur-md">
+      <span className="flex items-center gap-1.5">
+        <span className={`h-2 w-2 rounded-full ${dotClass}`} />
+        <span className="font-medium text-slate-300">{statusLabel}</span>
+      </span>
+      <span className="h-3 w-px bg-white/15" />
+      <label className="flex items-center gap-1.5">
+        <select
+          aria-label="Active Solana RPC"
+          value={active.id}
+          onChange={(e) => handleSwitch(e.target.value)}
+          className="cursor-pointer rounded  px-1.5 py-0.5 text-xs font-medium text-emerald-300 ring-white/10 hover:ring-emerald-400/40"
+        >
+          {RPC_PRESETS.map((preset) => (
+            <option key={preset.id} value={preset.id} className="bg-slate-900 text-slate-100">
+              {preset.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}

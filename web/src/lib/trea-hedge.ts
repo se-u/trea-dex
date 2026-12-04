@@ -1,0 +1,425 @@
+import {
+  Connection,
+  PublicKey,
+  SYSVAR_RENT_PUBKEY,
+  SystemProgram,
+  Transaction,
+  TransactionInstruction,
+} from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import {
+  PM_AMM_PROGRAM_ID,
+  PERP_PM_RESOLVER_PROGRAM_ID,
+  VELOCITY_PROGRAM_ID,
+} from "../config";
+
+const MARKET_RULE_SEED = Buffer.from("market_rule");
+const HEDGE_POLICY_SEED = Buffer.from("hedge_policy");
+
+async function anchorDiscriminator(name: string): Promise<Buffer> {
+  const preimage = new TextEncoder().encode(`global:${name}`);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", preimage);
+  return Buffer.from(new Uint8Array(hashBuffer).slice(0, 8));
+}
+
+export function deriveMarketRulePda(pmMarket: PublicKey): PublicKey {
+  const [pda] = PublicKey.findProgramAddressSync(
+    [MARKET_RULE_SEED, pmMarket.toBuffer()],
+    new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID)
+  );
+  return pda;
+}
+
+function deriveHedgePolicyPda(user: PublicKey, marketRule: PublicKey): PublicKey {
+  const [pda] = PublicKey.findProgramAddressSync(
+    [HEDGE_POLICY_SEED, user.toBuffer(), marketRule.toBuffer()],
+    new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID)
+  );
+  return pda;
+}
+
+export function deriveResolverAuthorityPda(pmMarket: PublicKey): PublicKey {
+  const [pda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("authority"), pmMarket.toBuffer()],
+    new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID)
+  );
+  return pda;
+}
+
+function deriveReclaimVerifierPda(): PublicKey {
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const [pda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("reclaim_verifier")],
+    resolverProgramId
+  );
+  return pda;
+}
+
+export type VelocityRuleAsset = "SOL" | "BTC" | "ETH";
+
+const VELOCITY_ORACLE_TO_ASSET: Record<string, VelocityRuleAsset> = {
+  "2k3UHX6ehRFzx5fTVvbL6FwXhMjkucjJDL9MuVKLo8TV": "SOL",
+  J7Fp8iTKuKdCM7PnzqHXTdTo5Jr7ykAmiDyvpz58GJGZ: "BTC",
+  "6wQ5RiQ7usJ3TqYZSiuAPZHrVCeSWNrvace84khDKEmH": "ETH",
+};
+
+export interface MarketRuleInfo {
+  rulePda: string;
+  market: string;
+  ruleKind: 0 | 1 | 2; // 0 = Pyth, 1 = VelocityOracle, 2 = EventZkTls
+  targetPriceUsd: number;
+  isGreaterOrEqual: boolean;
+  asset?: VelocityRuleAsset;
+  velocityOracle?: string;
+  sourceUrl?: string;
+  conditionHashHex?: string;
+  eventYesOnMatch?: boolean;
+  expiry: number;
+  resolved: boolean;
+}
+
+export async function fetchMarketRulesMap(connection: Connection): Promise<Map<string, MarketRuleInfo>> {
+  const map = new Map<string, MarketRuleInfo>();
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const discHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("account:MarketRule"));
+  const discB64 = Buffer.from(new Uint8Array(discHash).slice(0, 8)).toString("base64");
+
+  const accounts = await connection
+    .getProgramAccounts(resolverProgramId, {
+      filters: [{ memcmp: { offset: 0, bytes: discB64, encoding: "base64" } }],
+    })
+    .catch(() => []);
+
+  for (const { pubkey, account } of accounts) {
+    const data = Buffer.from(account.data);
+    if (data.length < 146) continue;
+    const market = new PublicKey(data.subarray(8, 40)).toBase58();
+    const targetRaw = Number(data.readBigInt64LE(104));
+    const targetExp = data.readInt32LE(112);
+    const targetPriceUsd = targetRaw > 0 ? targetRaw / Math.pow(10, Math.abs(targetExp)) : 0;
+    const expiry = Number(data.readBigInt64LE(118));
+    const resolved = data[126] === 1;
+    const ruleKind = (data.length >= 148 ? data[146] : 0) as 0 | 1 | 2;
+    const isGreaterOrEqual = data.length >= 148 ? data[147] === 1 : true;
+    const velocityOracle = data.length >= 180 ? new PublicKey(data.subarray(148, 180)).toBase58() : undefined;
+    const asset = velocityOracle ? VELOCITY_ORACLE_TO_ASSET[velocityOracle] : undefined;
+    let sourceUrl: string | undefined;
+    if (data.length >= 317) {
+      const urlLen = Math.min(data[188], 128);
+      if (urlLen > 0) {
+        sourceUrl = data.subarray(189, 189 + urlLen).toString("utf8");
+      }
+    }
+    const conditionHashHex =
+      data.length >= 349 ? data.subarray(317, 349).toString("hex") : undefined;
+    const eventYesOnMatch = data.length >= 350 ? data[349] === 1 : undefined;
+
+    map.set(market, {
+      rulePda: pubkey.toBase58(),
+      market,
+      ruleKind,
+      targetPriceUsd,
+      isGreaterOrEqual,
+      asset,
+      velocityOracle,
+      sourceUrl,
+      conditionHashHex,
+      eventYesOnMatch,
+      expiry,
+      resolved,
+    });
+  }
+  return map;
+}
+
+const VELOCITY_ASSET_CODE: Record<VelocityRuleAsset, number> = { SOL: 0, BTC: 1, ETH: 2 };
+
+export async function buildCreateVelocityMarketTx(params: {
+  connection: Connection;
+  payer: PublicKey;
+  collateralMint: PublicKey;
+  marketId: number;
+  expiry: number;
+  name: string;
+  initialPriceBps: number;
+  asset: VelocityRuleAsset;
+  targetPriceUsd: number;
+  isGreaterOrEqual: boolean;
+  initialLiquidityUsdc: number;
+}): Promise<{ tx: Transaction; marketPda: PublicKey; marketRulePda: PublicKey }> {
+  const { deriveMarketPda, deriveYesMint, deriveNoMint, deriveMarketVault, deriveMetadataPda, METAPLEX_PROGRAM_ID } =
+    await import("@pm-amm/sdk");
+  const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const marketPda = deriveMarketPda(pmProgramId, params.marketId);
+  const yesMint = deriveYesMint(pmProgramId, marketPda);
+  const noMint = deriveNoMint(pmProgramId, marketPda);
+  const vault = deriveMarketVault(pmProgramId, marketPda);
+  const yesMetadata = deriveMetadataPda(yesMint);
+  const noMetadata = deriveMetadataPda(noMint);
+  const marketRulePda = deriveMarketRulePda(marketPda);
+  const resolverAuthorityPda = deriveResolverAuthorityPda(marketPda);
+
+  const disc = await anchorDiscriminator("create_velocity_market");
+  const nameBytes = Buffer.from(params.name.slice(0, 64), "utf8");
+  const data = Buffer.alloc(8 + 8 + 8 + 4 + nameBytes.length + 2 + 1 + 8 + 1 + 8 + 8);
+  let o = 0;
+  disc.copy(data, o); o += 8;
+  data.writeBigUInt64LE(BigInt(params.marketId), o); o += 8;
+  data.writeBigInt64LE(BigInt(params.expiry), o); o += 8;
+  data.writeUInt32LE(nameBytes.length, o); o += 4;
+  nameBytes.copy(data, o); o += nameBytes.length;
+  data.writeUInt16LE(params.initialPriceBps, o); o += 2;
+  data[o++] = VELOCITY_ASSET_CODE[params.asset];
+  data.writeBigInt64LE(BigInt(Math.round(params.targetPriceUsd * 1e8)), o); o += 8;
+  data[o++] = params.isGreaterOrEqual ? 1 : 0;
+  data.writeBigUInt64LE(BigInt(Math.round(params.initialLiquidityUsdc * 1e6)), o); o += 8;
+  data.writeBigUInt64LE(50_000_000n, o);
+
+  const ix = new TransactionInstruction({
+    programId: resolverProgramId,
+    keys: [
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: marketRulePda, isSigner: false, isWritable: true },
+      { pubkey: resolverAuthorityPda, isSigner: false, isWritable: true },
+      { pubkey: marketPda, isSigner: false, isWritable: true },
+      { pubkey: params.collateralMint, isSigner: false, isWritable: false },
+      { pubkey: yesMint, isSigner: false, isWritable: true },
+      { pubkey: noMint, isSigner: false, isWritable: true },
+      { pubkey: vault, isSigner: false, isWritable: true },
+      { pubkey: yesMetadata, isSigner: false, isWritable: true },
+      { pubkey: noMetadata, isSigner: false, isWritable: true },
+      { pubkey: pmProgramId, isSigner: false, isWritable: false },
+      { pubkey: METAPLEX_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+
+  const tx = new Transaction().add(ix);
+  tx.feePayer = params.payer;
+  tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
+  return { tx, marketPda, marketRulePda };
+}
+
+export async function buildCreateEventMarketTx(params: {
+  connection: Connection;
+  payer: PublicKey;
+  collateralMint: PublicKey;
+  marketId: number;
+  expiry: number;
+  name: string;
+  initialPriceBps: number;
+  sourceUrl: string;
+  conditionText: string;
+  eventYesOnMatch: boolean;
+  initialLiquidityUsdc: number;
+}): Promise<{ tx: Transaction; marketPda: PublicKey; marketRulePda: PublicKey }> {
+  const { deriveMarketPda, deriveYesMint, deriveNoMint, deriveMarketVault, deriveMetadataPda, METAPLEX_PROGRAM_ID } =
+    await import("@pm-amm/sdk");
+  const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const marketPda = deriveMarketPda(pmProgramId, params.marketId);
+  const yesMint = deriveYesMint(pmProgramId, marketPda);
+  const noMint = deriveNoMint(pmProgramId, marketPda);
+  const vault = deriveMarketVault(pmProgramId, marketPda);
+  const yesMetadata = deriveMetadataPda(yesMint);
+  const noMetadata = deriveMetadataPda(noMint);
+  const marketRulePda = deriveMarketRulePda(marketPda);
+  const resolverAuthorityPda = deriveResolverAuthorityPda(marketPda);
+
+  const condDigest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${params.sourceUrl}|${params.conditionText}`)
+  );
+  const conditionHash = Buffer.from(new Uint8Array(condDigest));
+  const disc = await anchorDiscriminator("create_event_market");
+  const nameBytes = Buffer.from(params.name.slice(0, 64), "utf8");
+  const urlBytes = Buffer.from(params.sourceUrl.slice(0, 128), "utf8");
+
+  const data = Buffer.alloc(
+    8 + 8 + 8 + 4 + nameBytes.length + 2 + 4 + urlBytes.length + 32 + 1 + 8 + 8
+  );
+  let o = 0;
+  disc.copy(data, o); o += 8;
+  data.writeBigUInt64LE(BigInt(params.marketId), o); o += 8;
+  data.writeBigInt64LE(BigInt(params.expiry), o); o += 8;
+  data.writeUInt32LE(nameBytes.length, o); o += 4;
+  nameBytes.copy(data, o); o += nameBytes.length;
+  data.writeUInt16LE(params.initialPriceBps, o); o += 2;
+  data.writeUInt32LE(urlBytes.length, o); o += 4;
+  urlBytes.copy(data, o); o += urlBytes.length;
+  conditionHash.copy(data, o); o += 32;
+  data[o++] = params.eventYesOnMatch ? 1 : 0;
+  data.writeBigUInt64LE(BigInt(Math.round(params.initialLiquidityUsdc * 1e6)), o); o += 8;
+  data.writeBigUInt64LE(50_000_000n, o);
+
+  const ix = new TransactionInstruction({
+    programId: resolverProgramId,
+    keys: [
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: marketRulePda, isSigner: false, isWritable: true },
+      { pubkey: resolverAuthorityPda, isSigner: false, isWritable: true },
+      { pubkey: marketPda, isSigner: false, isWritable: true },
+      { pubkey: params.collateralMint, isSigner: false, isWritable: false },
+      { pubkey: yesMint, isSigner: false, isWritable: true },
+      { pubkey: noMint, isSigner: false, isWritable: true },
+      { pubkey: vault, isSigner: false, isWritable: true },
+      { pubkey: yesMetadata, isSigner: false, isWritable: true },
+      { pubkey: noMetadata, isSigner: false, isWritable: true },
+      { pubkey: pmProgramId, isSigner: false, isWritable: false },
+      { pubkey: METAPLEX_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+
+  const tx = new Transaction().add(ix);
+  tx.feePayer = params.payer;
+  tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
+  return { tx, marketPda, marketRulePda };
+}
+
+export async function buildResolveWithZkTlsTx(params: {
+  connection: Connection;
+  payer: PublicKey;
+  pmMarket: PublicKey;
+  claimInfoHash: Uint8Array;
+  proofSignature: Uint8Array;
+  proofPayload: Uint8Array;
+  conditionMatched: boolean;
+  reclaimVerifier?: PublicKey;
+}): Promise<{ tx: Transaction; marketRulePda: PublicKey }> {
+  if (params.claimInfoHash.length !== 32) {
+    throw new Error(`claimInfoHash must be 32 bytes, got ${params.claimInfoHash.length}`);
+  }
+  if (params.proofSignature.length !== 64) {
+    throw new Error(`proofSignature must be 64 bytes, got ${params.proofSignature.length}`);
+  }
+  if (params.proofPayload.length === 0) {
+    throw new Error("proofPayload must not be empty");
+  }
+
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
+  const marketRulePda = deriveMarketRulePda(params.pmMarket);
+  const resolverAuthorityPda = deriveResolverAuthorityPda(params.pmMarket);
+  const reclaimVerifier = params.reclaimVerifier ?? deriveReclaimVerifierPda();
+
+  const disc = await anchorDiscriminator("resolve_with_zktls");
+  const payloadLen = params.proofPayload.length;
+  const data = Buffer.alloc(8 + 32 + 64 + 4 + payloadLen + 1);
+  let o = 0;
+  disc.copy(data, o); o += 8;
+  Buffer.from(params.claimInfoHash).copy(data, o); o += 32;
+  Buffer.from(params.proofSignature).copy(data, o); o += 64;
+  data.writeUInt32LE(payloadLen, o); o += 4;
+  Buffer.from(params.proofPayload).copy(data, o); o += payloadLen;
+  data[o] = params.conditionMatched ? 1 : 0;
+
+  const ix = new TransactionInstruction({
+    programId: resolverProgramId,
+    keys: [
+      { pubkey: marketRulePda, isSigner: false, isWritable: true },
+      { pubkey: resolverAuthorityPda, isSigner: false, isWritable: false },
+      { pubkey: params.pmMarket, isSigner: false, isWritable: true },
+      { pubkey: reclaimVerifier, isSigner: false, isWritable: false },
+      { pubkey: pmProgramId, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+
+  const tx = new Transaction().add(ix);
+  tx.feePayer = params.payer;
+  tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
+  return { tx, marketRulePda };
+}
+
+/**
+ * Builds a `trea_hedge::register_hedge_policy` tx only if the pm-AMM market has a valid
+ * `MarketRule` PDA, no existing `HedgePolicy` PDA for this user, and compatible strike/direction.
+ */
+export async function buildRegisterHedgePolicyTx(params: {
+  connection: Connection;
+  user: PublicKey;
+  pmMarket: PublicKey;
+  perpMarketIndex: number;
+  isLong: boolean;
+  hedgeIsYes: boolean;
+  entryPriceUsd: number;
+  liquidationPriceUsd: number;
+  hedgeStakeRaw: bigint;
+}): Promise<{ tx: Transaction; hedgePolicyPda: PublicKey } | null> {
+  if (params.isLong === params.hedgeIsYes || params.hedgeStakeRaw <= 0n) {
+    return null;
+  }
+
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const marketRulePda = deriveMarketRulePda(params.pmMarket);
+  const hedgePolicyPda = deriveHedgePolicyPda(params.user, marketRulePda);
+
+  const [marketRuleInfo, hedgePolicyInfo] = await Promise.all([
+    params.connection.getAccountInfo(marketRulePda, "confirmed"),
+    params.connection.getAccountInfo(hedgePolicyPda, "confirmed"),
+  ]);
+
+  if (!marketRuleInfo || marketRuleInfo.data.length < 118 || hedgePolicyInfo) {
+    return null;
+  }
+
+  // MarketRule layout: 8 disc + 32 market + 32 creator + 32 feed_id + 8 target_price + 4 target_exponent + 2 max_conf_bps + 8 expiry + 1 resolved
+  const ruleData = Buffer.from(marketRuleInfo.data);
+  const targetPriceRaw = ruleData.readBigInt64LE(104);
+  const targetExponent = ruleData.readInt32LE(112);
+  const resolved = ruleData[126] === 1;
+  if (resolved || targetPriceRaw <= 0n) {
+    return null;
+  }
+
+  const scale = Math.pow(10, Math.abs(targetExponent));
+  const entryPriceRaw = BigInt(Math.max(1, Math.round(params.entryPriceUsd * scale)));
+  const liqPriceRaw = BigInt(Math.max(1, Math.round(params.liquidationPriceUsd * scale)));
+
+  if (params.isLong && (targetPriceRaw > entryPriceRaw || liqPriceRaw > entryPriceRaw)) {
+    return null;
+  }
+  if (!params.isLong && (targetPriceRaw < entryPriceRaw || liqPriceRaw < entryPriceRaw)) {
+    return null;
+  }
+
+  const { getUserAccountPublicKeySync } = await import("@velocity-exchange/sdk");
+  const perpUserPda = getUserAccountPublicKeySync(new PublicKey(VELOCITY_PROGRAM_ID), params.user, 0);
+
+  const disc = await anchorDiscriminator("register_hedge_policy");
+  const data = Buffer.alloc(44);
+  let o = 0;
+  disc.copy(data, o); o += 8;
+  data.writeUInt16LE(params.perpMarketIndex, o); o += 2;
+  data[o++] = params.isLong ? 1 : 0;
+  data[o++] = params.hedgeIsYes ? 1 : 0;
+  data.writeBigInt64LE(entryPriceRaw, o); o += 8;
+  data.writeBigInt64LE(liqPriceRaw, o); o += 8;
+  data.writeBigUInt64LE(params.hedgeStakeRaw, o); o += 8;
+  data.writeBigUInt64LE(0n, o); // escrow_bond_lamports
+
+  const ix = new TransactionInstruction({
+    programId: resolverProgramId,
+    keys: [
+      { pubkey: params.user, isSigner: true, isWritable: true },
+      { pubkey: marketRulePda, isSigner: false, isWritable: false },
+      { pubkey: hedgePolicyPda, isSigner: false, isWritable: true },
+      { pubkey: perpUserPda, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+
+  const tx = new Transaction().add(ix);
+  tx.feePayer = params.user;
+  tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
+  return { tx, hedgePolicyPda };
+}

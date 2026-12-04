@@ -1,0 +1,285 @@
+import { useState } from "react";
+import { Select, Tabs } from "../ui";
+import type { TokenChartCandle } from "./TokenTradingChart";
+
+export interface LiveTradeTick {
+  px: number;
+  sz: number;
+  side: "B" | "A";
+  time: number;
+}
+
+export interface OrderBookRow {
+  price: number;
+  size: number;
+  total: number;
+}
+
+interface OrderBookPanelProps {
+  symbol: string;
+  bookTab: "book" | "trades";
+  onChangeBookTab: (tab: "book" | "trades") => void;
+  asks: OrderBookRow[];
+  bids: OrderBookRow[];
+  spread: number;
+  spreadPct?: number;
+  candles: TokenChartCandle[];
+  trades?: LiveTradeTick[];
+  fundingRate?: number;
+  callId?: string;
+  nSigFigs?: number;
+  onChangeSigFigs?: (val: number) => void;
+  wsConnected?: boolean;
+}
+
+export function OrderBookPanel({
+  symbol,
+  bookTab,
+  onChangeBookTab,
+  asks,
+  bids,
+  spread,
+  spreadPct = 0,
+  candles,
+  trades = [],
+  fundingRate,
+  callId,
+  nSigFigs = 4,
+  onChangeSigFigs,
+  wsConnected = false,
+}: OrderBookPanelProps) {
+  const maxAskTotal = asks[0]?.total || 1;
+  const maxBidTotal = bids[bids.length - 1]?.total || 1;
+  const priceDecimals = nSigFigs >= 5 ? 3 : 2;
+  const [hovered, setHovered] = useState<{
+    side: "sell" | "buy";
+    index: number;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  const tooltipStats = (() => {
+    if (!hovered) return null;
+    const slice =
+      hovered.side === "sell"
+        ? asks.slice(hovered.index)
+        : bids.slice(0, hovered.index + 1);
+    if (slice.length === 0) return null;
+    const totalSize = slice.reduce((acc, r) => acc + r.size, 0);
+    const totalUsd = slice.reduce((acc, r) => acc + r.price * r.size, 0);
+    const avgPrice = totalSize > 0 ? totalUsd / totalSize : slice[0].price;
+    return { avgPrice, totalSize, totalUsd };
+  })();
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col gap-2 border border-border bg-panel p-3 select-none">
+      <Tabs
+        variant="underline"
+        fullWidth
+        value={bookTab}
+        onChange={onChangeBookTab}
+        items={[
+          { value: "book", label: "Order Book" },
+          { value: "trades", label: "Trades" },
+        ]}
+      />
+
+      {bookTab === "book" ? (
+        <div
+          className="flex flex-1 min-h-0 flex-col justify-between gap-0.5 overflow-y-auto font-mono text-xs text-ink"
+          onMouseLeave={() => setHovered(null)}
+        >
+          <div className="flex items-center justify-between pb-1 text-[10.5px] text-muted">
+            {onChangeSigFigs ? (
+              <Select
+                value={nSigFigs}
+                onChange={(e) => onChangeSigFigs(Number(e.target.value))}
+                className="bg-card px-1.5 py-0.5 font-mono text-[10.5px]"
+              >
+                <option value={5}>0.001</option>
+                <option value={4}>0.01</option>
+                <option value={3}>0.1</option>
+              </Select>
+            ) : (
+              <span />
+            )}
+            <span>{symbol}</span>
+          </div>
+
+          <div className="grid grid-cols-3 px-2 pb-1 text-[10.5px] text-muted">
+            <span>Price</span>
+            <span className="text-right">Size ({symbol})</span>
+            <span className="text-right">Total ({symbol})</span>
+          </div>
+
+          <div className="flex flex-col">
+            {asks.map((row, idx) => {
+              const depthPct = Math.min(100, (row.total / maxAskTotal) * 100);
+              const isHighlighted =
+                hovered?.side === "sell" && idx >= hovered.index;
+              const isEdge = hovered?.side === "sell" && hovered.index === idx;
+              return (
+                <div
+                  key={`ask-${idx}`}
+                  onMouseEnter={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setHovered({
+                      side: "sell",
+                      index: idx,
+                      top: rect.top - 20,
+                      left: Math.max(8, rect.left - 202),
+                    });
+                  }}
+                  className={`relative grid cursor-pointer grid-cols-3 overflow-hidden border-t px-2 py-1 transition-colors ${
+                    isHighlighted ? "bg-white/[0.08]" : ""
+                  } ${
+                    isEdge
+                      ? "border-dashed !border-white/60"
+                      : "border-transparent"
+                  }`}
+                >
+                  <div
+                    className="pointer-events-none absolute inset-y-0 right-0 bg-red-500/15"
+                    style={{ width: `${depthPct}%` }}
+                  />
+                  <span className="relative z-10 text-[#ef5350]">
+                    {row.price.toFixed(priceDecimals)}
+                  </span>
+                  <span className="relative z-10 text-right text-ink">
+                    {row.size.toFixed(2)}
+                  </span>
+                  <span className="relative z-10 text-right text-muted">
+                    {row.total.toFixed(2)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="my-1 flex items-center justify-between border-y border-white/5 px-2 py-1.5 text-[11px]">
+            <span className="font-semibold text-[#ef5350]">
+              Spread {spread.toFixed(priceDecimals)}
+            </span>
+            <span className="text-muted">{spreadPct.toFixed(3)}%</span>
+          </div>
+
+          <div className="flex flex-col">
+            {bids.map((row, idx) => {
+              const depthPct = Math.min(100, (row.total / maxBidTotal) * 100);
+              const isHighlighted =
+                hovered?.side === "buy" && idx <= hovered.index;
+              const isEdge = hovered?.side === "buy" && hovered.index === idx;
+              return (
+                <div
+                  key={`bid-${idx}`}
+                  onMouseEnter={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setHovered({
+                      side: "buy",
+                      index: idx,
+                      top: rect.top - 20,
+                      left: Math.max(8, rect.left - 202),
+                    });
+                  }}
+                  className={`relative grid cursor-pointer grid-cols-3 overflow-hidden border-b px-2 py-1 transition-colors ${
+                    isHighlighted ? "bg-white/[0.08]" : ""
+                  } ${
+                    isEdge
+                      ? "border-dashed !border-white/60"
+                      : "border-transparent"
+                  }`}
+                >
+                  <div
+                    className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/15"
+                    style={{ width: `${depthPct}%` }}
+                  />
+                  <span className="relative z-10 text-[#26a69a]">
+                    {row.price.toFixed(priceDecimals)}
+                  </span>
+                  <span className="relative z-10 text-right text-ink">
+                    {row.size.toFixed(2)}
+                  </span>
+                  <span className="relative z-10 text-right text-muted">
+                    {row.total.toFixed(2)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {hovered && tooltipStats && (
+            <div
+              className="pointer-events-none fixed z-50 w-48 rounded-xl border border-white/10 bg-[#1e1e1e]/95 p-3 text-xs shadow-xl backdrop-blur"
+              style={{ top: hovered.top, left: hovered.left }}
+            >
+              <div className="flex justify-between py-0.5">
+                <span className="text-neutral-400">Avg. price</span>
+                <span className="font-medium text-white">
+                  ≈ {tooltipStats.avgPrice.toFixed(priceDecimals)}
+                </span>
+              </div>
+              <div className="flex justify-between py-0.5">
+                <span className="text-neutral-400">Size ({symbol})</span>
+                <span className="font-medium text-white">
+                  {tooltipStats.totalSize.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between py-0.5">
+                <span className="text-neutral-400">Total (USDT)</span>
+                <span className="font-medium text-white">
+                  ${tooltipStats.totalUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {fundingRate !== undefined && (
+            <div className="mt-1 flex items-center justify-between rounded bg-card px-2 py-1 text-[10.5px]">
+              <span className="text-muted">Funding (1h)</span>
+              <span className={fundingRate >= 0 ? "text-mint" : "text-red"}>
+                {(fundingRate * 100).toFixed(4)}%
+              </span>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1 font-mono text-[11px]">
+          <div className="grid grid-cols-3 pb-1 text-[10.5px] text-muted">
+            <span>Price</span>
+            <span className="text-right">Size</span>
+            <span className="text-right">Time</span>
+          </div>
+          {trades.length > 0
+            ? trades.slice(0, 18).map((t, idx) => (
+              <div key={idx} className="grid grid-cols-3 px-1 py-0.5">
+                <span className={t.side === "B" ? "text-mint" : "text-red"}>
+                  {t.px.toFixed(priceDecimals)}
+                </span>
+                <span className="text-right text-ink">{t.sz.toFixed(3)}</span>
+                <span className="text-right text-muted">
+                  {new Date(t.time).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })}
+                </span>
+              </div>
+            ))
+            : candles.slice(-10).reverse().map((c, idx) => {
+              const up = c.close >= c.open;
+              return (
+                <div key={idx} className="flex justify-between">
+                  <span className={up ? "text-mint" : "text-red"}>
+                    ${c.close.toFixed(2)}
+                  </span>
+                  <span className="text-muted">
+                    {new Date(c.time * 1000).toLocaleTimeString()}
+                  </span>
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </div>
+  );
+}
