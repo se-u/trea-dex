@@ -95,7 +95,7 @@ export function TokenTickerHeader({
     fundingPct != null ? `${fundingPct >= 0 ? "+" : ""}${fundingPct.toFixed(4)}%` : "--";
 
   return (
-    <div className="relative flex flex-nowrap items-center gap-5 border-b border-white/[0.07] bg-[#111111] px-3.5 py-2.5 text-xs text-white select-none">
+    <div className="relative flex flex-nowrap items-center gap-5 border-b border-white/[0.07] bg-panel rounded-xl px-3.5 py-2.5 text-xs text-white select-none">
       <div className="flex shrink-0 items-center gap-2">
         <div className="relative">
           <button

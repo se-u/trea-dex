@@ -14,7 +14,7 @@ import { WalletAccountMenu } from "./WalletAccountMenu";
 import { NavbarNotifications } from "./NavbarNotifications";
 import { DepositModal, type DepositAsset } from "../trade/DepositModal";
 import {
-  airdropDevnetSol,
+  airdropSol,
   buildOnChainTradingAccount,
   ensureTradingKeypair,
   fundTradingAccountViaSurfpool,
@@ -22,7 +22,7 @@ import {
 } from "../../lib/tradingAccount";
 import { buildDepositVaultTx } from "../../lib/trea-core";
 import { parseSolanaTxError } from "../../lib/solanaErrors";
-import { DEVNET_SPL_MINTS, getVelocityUsdtMint, PM_AMM_MUSDC_MINT, SOLANA_RPC_URL } from "../../config";
+import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL } from "../../config";
 import { useAppStore } from "../../store/useAppStore";
 import { useToastStore } from "../../store/useToastStore";
 import { AppRoute, NAV_ITEMS, ROUTES } from "../../router";
@@ -74,7 +74,7 @@ export function Navbar({
     setDepositBusy(true);
     setDepositStatus(null);
     const surfpool = isSurfpoolRpc(SOLANA_RPC_URL);
-    const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "custom";
+    const clusterParam = "mainnet-beta";
     try {
       const kp = await ensureTradingKeypair(ownerAddress, signMessage);
       bumpSessionVersion();
@@ -82,16 +82,12 @@ export function Navbar({
 
       if (surfpool) {
         sig = await fundTradingAccountViaSurfpool(connection, kp.publicKey, amount, asset);
-      } else if (asset === "USDT" || asset === "USDC" || asset === "mUSDC") {
+      } else if (asset === "USDT" || asset === "USDC") {
         if (!publicKey || !sendTransaction) {
           throw new Error(`Connect your main Solana wallet to transfer ${asset} to Trading Account.`);
         }
         const mint = new PublicKey(
-          asset === "mUSDC"
-            ? PM_AMM_MUSDC_MINT
-            : asset === "USDT"
-              ? getVelocityUsdtMint()
-              : DEVNET_SPL_MINTS.USDC
+          asset === "USDT" ? getVelocityUsdtMint() : PM_AMM_COLLATERAL_MINT
         );
         const fromAta = getAssociatedTokenAddressSync(mint, publicKey);
         const toAta = getAssociatedTokenAddressSync(mint, kp.publicKey);
@@ -143,14 +139,14 @@ export function Navbar({
   const handleAirdropSol = async () => {
     setAirdropping(true);
     setDepositStatus(null);
-    const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "custom";
+    const clusterParam = "mainnet-beta";
     try {
       const kp = await ensureTradingKeypair(ownerAddress, signMessage);
       bumpSessionVersion();
-      const sig = await airdropDevnetSol(connection, kp.publicKey.toBase58(), 1);
+      const sig = await airdropSol(connection, kp.publicKey.toBase58(), 1);
       const updated = await buildOnChainTradingAccount(connection, ownerAddress);
       setAgentWallet(updated);
-      const msg = "Airdropped 1 Devnet SOL to Trading Account.";
+      const msg = "Airdropped 1 SOL to Trading Account.";
       setDepositStatus(msg);
       showToast({
         variant: "success",

@@ -83,9 +83,9 @@ export function OrderbookTable({
   subTabs,
 }: OrderbookTableProps) {
   return (
-    <div className="w-full select-none bg-[#0e0e0e] text-xs text-[#8a8a8a]">
+    <div className="w-full select-none text-xs">
       {subTabs && (
-        <div className="mb-3 inline-flex rounded-lg border border-white/10 bg-[#141414] p-0.5">
+        <div className="mb-3 inline-flex rounded-lg border border-white/10 bg-[#141414] p-0.5 m-1">
           {subTabs.items.map((tab) => (
             <button
               key={tab}

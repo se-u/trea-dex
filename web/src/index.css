@@ -2,7 +2,8 @@
 
 @theme {
   --color-surface: #0b1416;
-  --color-panel: #0f1a1c;
+  /*--color-panel: #0f1a1c;*/
+  --color-panel: #121213;
   --color-card: #121d20;
   --color-hover: #162629;
   --color-border: #1e2f33;

@@ -110,7 +110,7 @@ export function PollarDepositModal({
             <CheckIcon size={15} />
             <span>
               {depositResult.status === "success"
-                ? "Pollar Deposit Confirmed on Devnet"
+                ? "Pollar Deposit Confirmed"
                 : "Pollar Deposit Submitted (Pending Confirmation)"}
             </span>
           </div>
@@ -160,7 +160,7 @@ export function PollarDepositModal({
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-ink">Select Devnet Asset</span>
+              <span className="font-medium text-ink">Select Asset</span>
               <span className="font-mono text-muted">
                 10^{selectedDepositTokenDecimals} base units
               </span>

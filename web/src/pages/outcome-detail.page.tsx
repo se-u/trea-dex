@@ -6,7 +6,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ensureTradingKeypair, getTradingKeypair } from "../lib/tradingAccount";
 import { useAppStore } from "../store/useAppStore";
-import { PM_AMM_MUSDC_MINT, PM_AMM_PROGRAM_ID } from "../config";
+import { PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID } from "../config";
 import {
   decodeMarketName,
   fetchAllPmAmmMarkets,
@@ -81,7 +81,7 @@ export function OutcomeDetailView({
       },
     } as unknown as Wallet;
     const provider = new AnchorProvider(connection, signerWallet, { commitment: "confirmed" });
-    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_MUSDC_MINT));
+    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_COLLATERAL_MINT));
   }, [connection, tradingKeypair]);
   const [market, setMarket] = useState<MarketListItem | null>(null);
   const [marketRule, setMarketRule] = useState<MarketRuleInfo | null>(null);
@@ -95,7 +95,7 @@ export function OutcomeDetailView({
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [allMarkets, setAllMarkets] = useState<MarketListItem[]>([]);
   const showToast = useToastStore((s) => s.showToast);
-  const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "mainnet-beta";
+  const clusterParam = "mainnet-beta";
 
   const loadDetail = useCallback(async () => {
     if (!client) return;
@@ -205,7 +205,7 @@ export function OutcomeDetailView({
       showToast({
         variant: "success",
         title: `Bought ${side.toUpperCase()}`,
-        message: `Swapped ${amountMusdc} mUSDC into ${side.toUpperCase()} shares.`,
+        message: `Swapped ${amountMusdc} USDC into ${side.toUpperCase()} shares.`,
         explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
       });
       await loadDetail();

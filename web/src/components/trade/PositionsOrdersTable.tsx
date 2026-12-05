@@ -59,10 +59,10 @@ export function PositionsOrdersTable({
   );
 
   return (
-    <div className="border border-border bg-panel p-3.5 h-full">
+    <div className="border border-border bg-panel h-full rounded-xl">
       <Tabs
         variant="underline"
-        className="mb-3 gap-4.5"
+        className="px-3 gap-4.5 pt-3"
         value={bottomTab}
         onChange={onChangeBottomTab}
         items={[
@@ -116,7 +116,7 @@ export function PositionsOrdersTable({
       ) : (
         <>
           {bottomTab === "balances" && (
-        <div className="grid grid-cols-1 gap-6 text-xs sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 text-xs p-3 sm:grid-cols-2">
           <div>
             <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
               Main Wallet
@@ -138,6 +138,15 @@ export function PositionsOrdersTable({
                 </div>
                 <span className="font-mono text-ink">
                   {walletBalance ? walletBalance.usdc.toFixed(2) : "0.00"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-2">
+                  <TokenBadge symbol="usdt" size={18} />
+                  <span className="font-medium text-ink">USDT</span>
+                </div>
+                <span className="font-mono text-ink">
+                  {walletBalance?.usdt != null ? walletBalance.usdt.toFixed(2) : "0.00"}
                 </span>
               </div>
             </div>
@@ -168,7 +177,16 @@ export function PositionsOrdersTable({
                   <span className="font-medium text-ink">USDC</span>
                 </div>
                 <span className="font-mono text-ink">
-                  {((agentWallet?.splBalances?.usdc ?? 0) + freeVelocityUsdt).toFixed(2)}
+                  {(agentWallet?.splBalances?.usdc ?? 0).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-2">
+                  <TokenBadge symbol="usdt" size={18} />
+                  <span className="font-medium text-ink">USDT</span>
+                </div>
+                <span className="font-mono text-ink">
+                  {((agentWallet?.splBalances?.usdt ?? 0) + freeVelocityUsdt).toFixed(2)}
                 </span>
               </div>
             </div>
@@ -321,7 +339,7 @@ export function PositionsOrdersTable({
           rows={orderHistory.map((h) => {
             const isLong = h.side === "long";
             const txSig = (h as OrderHistoryItem & { txSignature?: string }).txSignature;
-            const cluster = SOLANA_RPC_URL.includes("devnet") ? "?cluster=devnet" : "";
+            const cluster = "";
             return {
               time: <span className="text-[#8a8a8a]">{h.timestamp}</span>,
               type: <span className="text-white">{h.orderType}</span>,

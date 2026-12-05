@@ -3,7 +3,7 @@ import { AlertBanner, Button, ChipGroup, Input, Modal, ModalHeader, Select, Tabs
 import { Connection, Keypair, PublicKey, sendAndConfirmTransaction } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
 import { randomU48 } from "@pm-amm/sdk";
-import { PERP_PM_RESOLVER_PROGRAM_ID, PM_AMM_MUSDC_MINT, RECLAIM_ORG_ID } from "../../config";
+import { PERP_PM_RESOLVER_PROGRAM_ID, PM_AMM_COLLATERAL_MINT, RECLAIM_ORG_ID } from "../../config";
 import {
   buildCreateEventMarketTx,
   buildCreateVelocityMarketTx,
@@ -74,7 +74,7 @@ export function CreatePredictionMarketModal({
       const marketId = randomU48();
       const nowSec = Math.floor(Date.now() / 1000);
       const expiry = nowSec + expirySecs;
-      const collateralMint = new PublicKey(PM_AMM_MUSDC_MINT);
+      const collateralMint = new PublicKey(PM_AMM_COLLATERAL_MINT);
 
       let marketPda: PublicKey;
       if (tab === "velocity") {
@@ -183,24 +183,26 @@ export function CreatePredictionMarketModal({
                 <label className="mb-1 block text-[11px] text-muted">Asset</label>
                 <Select
                   value={asset}
-                  onChange={(e) => setAsset(e.target.value as VelocityRuleAsset)}
+                  onChange={setAsset}
+                  options={[
+                    { value: "SOL", label: "SOL" },
+                    { value: "BTC", label: "BTC" },
+                    { value: "ETH", label: "ETH" },
+                  ]}
                   className="w-full py-2"
-                >
-                  <option value="SOL">SOL</option>
-                  <option value="BTC">BTC</option>
-                  <option value="ETH">ETH</option>
-                </Select>
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-muted">Condition</label>
                 <Select
                   value={isGreaterOrEqual ? "gte" : "lt"}
-                  onChange={(e) => setIsGreaterOrEqual(e.target.value === "gte")}
+                  onChange={(val) => setIsGreaterOrEqual(val === "gte")}
+                  options={[
+                    { value: "gte", label: ">= (At or Above)" },
+                    { value: "lt", label: "< (Below)" },
+                  ]}
                   className="w-full py-2"
-                >
-                  <option value="gte">&gt;= (At or Above)</option>
-                  <option value="lt">&lt; (Below)</option>
-                </Select>
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-muted">Target Price ($)</label>
@@ -252,12 +254,13 @@ export function CreatePredictionMarketModal({
                 <label className="mb-1 block text-[11px] text-muted">Winning Condition</label>
                 <Select
                   value={eventYesOnMatch ? "yes" : "no"}
-                  onChange={(e) => setEventYesOnMatch(e.target.value === "yes")}
+                  onChange={(val) => setEventYesOnMatch(val === "yes")}
+                  options={[
+                    { value: "yes", label: "YES if source matches" },
+                    { value: "no", label: "NO if source matches" },
+                  ]}
                   className="w-full py-2"
-                >
-                  <option value="yes">YES if source matches</option>
-                  <option value="no">NO if source matches</option>
-                </Select>
+                />
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-[10.5px] text-muted">
@@ -281,7 +284,7 @@ export function CreatePredictionMarketModal({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-muted">Initial Liquidity L0 (mUSDC)</label>
+            <label className="mb-1 block text-[11px] text-muted">Initial Liquidity L0 (USDC)</label>
             <Input
               type="number"
               min="1"

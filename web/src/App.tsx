@@ -14,7 +14,7 @@ import { ResizeHandle } from "./components/ui/ResizeHandle";
 import { Group, Panel, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
-import { SOLANA_RPC_URL, PM_AMM_MUSDC_MINT, PM_AMM_PROGRAM_ID } from "./config";
+import { SOLANA_RPC_URL, PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID } from "./config";
 import { usePollarAuth } from "./components/layout/PollarAuthBridge";
 import { LeftSidebar } from "./components/layout/LeftSidebar";
 import { LeftSidebarSkeleton } from "./components/layout/LeftSidebar.skeleton";
@@ -57,7 +57,7 @@ import {
   AgentWalletInfo,
   CronTickLog,
 } from "./types";
-import { API_BASE, DEVNET_SPL_MINTS, PROGRAM_ID } from "./config";
+import { API_BASE, SPL_MINTS, PROGRAM_ID } from "./config";
 import {
   formatStrategyActionLabel,
   formatStrategyVenueLabel,
@@ -460,7 +460,7 @@ export function App() {
         throw new Error("Main wallet signer is unavailable for native SOL transfer.");
       }
     } else {
-      const mintAddress = DEVNET_SPL_MINTS[paymentAsset];
+      const mintAddress = SPL_MINTS[paymentAsset];
       const atomicAmount = BigInt(Math.round(priceUsd * 1_000_000));
 
       if (walletAdapterConnected && publicKey && sendTransaction) {
@@ -572,7 +572,7 @@ export function App() {
       ) {
         const tradingKp = await ensureTradingKeypair(walletAddress, signMessage);
         useAppStore.getState().bumpSessionVersion();
-        const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "custom";
+        const clusterParam = "mainnet-beta";
         const tradingWallet: Wallet = {
           publicKey: tradingKp.publicKey,
           payer: tradingKp,
@@ -592,7 +592,7 @@ export function App() {
         const pmClient = PmAmmClient.fromProvider(
           new AnchorProvider(connection, tradingWallet, { commitment: "confirmed" }),
           new PublicKey(PM_AMM_PROGRAM_ID),
-          new PublicKey(PM_AMM_MUSDC_MINT)
+          new PublicKey(PM_AMM_COLLATERAL_MINT)
         );
 
         let finalSig = "";
@@ -622,7 +622,7 @@ export function App() {
 
           if (action.tool === "execute_cross_market_hedge" && hedgeAmountMusdc > 0 && pmMarketPubkey) {
             const musdcAta = getAssociatedTokenAddressSync(
-              new PublicKey(PM_AMM_MUSDC_MINT),
+              new PublicKey(PM_AMM_COLLATERAL_MINT),
               tradingKp.publicKey
             );
             const [solLamports, musdcBalRes] = await Promise.all([
@@ -634,7 +634,7 @@ export function App() {
             }
             const availMusdc = Number(musdcBalRes?.value?.uiAmount ?? 0);
             if (availMusdc < hedgeAmountMusdc) {
-              throw new Error(`Insufficient mUSDC (${availMusdc.toFixed(2)} available, ${hedgeAmountMusdc} required).`);
+              throw new Error(`Insufficient USDC (${availMusdc.toFixed(2)} available, ${hedgeAmountMusdc} required).`);
             }
           }
 
@@ -889,7 +889,7 @@ export function App() {
       const pmClient = PmAmmClient.fromProvider(
         new AnchorProvider(connection, tradingWallet, { commitment: "confirmed" }),
         new PublicKey(PM_AMM_PROGRAM_ID),
-        new PublicKey(PM_AMM_MUSDC_MINT)
+        new PublicKey(PM_AMM_COLLATERAL_MINT)
       );
 
       const [perpPositions, solPrice, btcPrice, ethPrice, rawMarkets] = await Promise.all([
@@ -1253,7 +1253,7 @@ export function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-surface text-ink">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-border text-ink">
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
         <Group
           orientation="horizontal"
@@ -1315,7 +1315,7 @@ export function App() {
             />
             )}
           </Panel>
-          <ResizeHandle orientation="horizontal" />
+          <ResizeHandle orientation="horizontal" className="bg-panel" />
           <Panel id="main-content" defaultSize="74%" minSize="55%" className="flex flex-col min-w-0 min-h-0">
             <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
               <Navbar
@@ -1332,7 +1332,7 @@ export function App() {
                 onDismissToast={() => setToastNotification(null)}
                 pollarAuth={pollarAuth}
               />
-              <main className="flex-1 min-w-0 min-h-0 overflow-y-auto bg-surface">
+              <main className="flex-1 min-w-0 min-h-0 overflow-y-auto">
                 <MainViewport
                   route={route}
                   navigate={navigate}
@@ -1409,9 +1409,9 @@ export function App() {
           )}
         </Drawer>
       </div>
-      <div className="flex">
+
         <RpcStatusBar />
-      </div>
+
       <ToastViewport />
     </div>
   );

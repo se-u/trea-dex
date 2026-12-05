@@ -11,7 +11,7 @@ import {
   encodePlaceLimitPerpOrder,
   encodePlaceMarketPerpOrder,
   fetchVelocityUserPerps,
-  getDriftDevnetPerpMarketIndex,
+  getVelocityPerpMarketIndex,
   resolveVelocitySubAccountId,
 } from "../velocity-perps";
 
@@ -22,10 +22,10 @@ const SPOT_0_PDA = "2QpHj5vzgCdWaGM2KSoGtYJWeSkx24cMyzUDHDrucvRc";
 const SPOT_1_PDA = "5MzQRp6hhesVuM3CSAzBfPSNP1WaJyF1ifwkmzcrWLtU";
 
 describe("velocity-perps (Velocity Exchange)", () => {
-  it("maps supported perp assets to Velocity Devnet market indexes", () => {
-    expect(getDriftDevnetPerpMarketIndex("SOL")).toBe(0);
-    expect(getDriftDevnetPerpMarketIndex("BTC")).toBe(1);
-    expect(getDriftDevnetPerpMarketIndex("ETH")).toBe(2);
+  it("maps supported perp assets to Velocity market indexes", () => {
+    expect(getVelocityPerpMarketIndex("SOL")).toBe(0);
+    expect(getVelocityPerpMarketIndex("BTC")).toBe(1);
+    expect(getVelocityPerpMarketIndex("ETH")).toBe(2);
   });
 
   it("computes liquidation price and hedge recommendation for long and short", () => {

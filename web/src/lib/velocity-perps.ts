@@ -6,8 +6,8 @@ import {
 import { PYTH_FEEDS, SOLANA_RPC_URL, VELOCITY_PROGRAM_ID } from "../config";
 import type { OrderHistoryItem } from "../components/trade/PerpOrderHistoryCard";
 
-function getVelocityEnv(): "devnet" | "mainnet-beta" {
-  return SOLANA_RPC_URL.includes("devnet") ? "devnet" : "mainnet-beta";
+function getVelocityEnv(): "mainnet-beta" {
+  return "mainnet-beta";
 }
 
 export type SupportedPerpAsset = keyof typeof PYTH_FEEDS;
@@ -94,7 +94,7 @@ export function computeDriftHedgeQuote(params: {
   };
 }
 
-export function getDriftDevnetPerpMarketIndex(asset: SupportedPerpAsset): number {
+export function getVelocityPerpMarketIndex(asset: SupportedPerpAsset): number {
   return PYTH_FEEDS[asset].driftMarketIndex;
 }
 

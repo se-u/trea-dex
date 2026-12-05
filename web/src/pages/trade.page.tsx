@@ -28,6 +28,13 @@ import {
   fetchCoinGeckoSpotPrices,
   type CoinGeckoPerpBook,
 } from "../lib/coingecko";
+import {
+  buildOrderBookFromCompositePrice,
+  calculateCompositePrice,
+  subscribePythProxyStream,
+  type PriceQuote,
+} from "../lib/multi-price";
+import { type LiveTradeTick } from "../components/trade/OrderBookPanel";
 import { ROUTES } from "../router";
 import { Group, Panel, useDefaultLayout } from "react-resizable-panels";
 import { ResizeHandle } from "../components/ui/ResizeHandle";
@@ -43,7 +50,7 @@ import {
   type UserOutcomeItem,
 } from "../components/trade";
 import {
-  PM_AMM_MUSDC_MINT,
+  PM_AMM_COLLATERAL_MINT,
   PM_AMM_PROGRAM_ID,
   PYTH_EQUITY_FEEDS,
   PYTH_FEEDS,
@@ -213,6 +220,20 @@ export function TokenDetailView({
   const [cgBook, setCgBook] = useState<CoinGeckoPerpBook | null>(null);
   const [oraclePrice, setOraclePrice] = useState<number | null>(null);
   const [nSigFigs, setNSigFigs] = useState<number>(4);
+  const [liveTrades, setLiveTrades] = useState<LiveTradeTick[]>([]);
+  const [pythConnected, setPythConnected] = useState<boolean>(false);
+  const livePriceRef = useRef<number>(livePrice);
+  const nSigFigsRef = useRef<number>(nSigFigs);
+  const latestVelRef = useRef<number | null>(null);
+  const latestCgRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    livePriceRef.current = livePrice;
+  }, [livePrice]);
+
+  useEffect(() => {
+    nSigFigsRef.current = nSigFigs;
+  }, [nSigFigs]);
   const [selectedOutcomeSymbol, setSelectedOutcomeSymbol] = useState<string | null>(
     symbol.startsWith("OUT:") ? symbol : null
   );
@@ -277,7 +298,7 @@ export function TokenDetailView({
         } as unknown as Wallet)
       : READONLY_WALLET;
     const provider = new AnchorProvider(connection, signerWallet, { commitment: "confirmed" });
-    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_MUSDC_MINT));
+    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_COLLATERAL_MINT));
   }, [connection, tradingKeypair]);
 
   const loadData = useCallback(async () => {
@@ -398,50 +419,120 @@ export function TokenDetailView({
     return () => clearInterval(timer);
   }, [loadData]);
 
-  // Fast 3s pure-CoinGecko polling for orderbook, mark price, and live candle tick
+  // Real-time Pyth Hermes SSE stream + 5s Velocity/CoinGecko anchor polling with anti-spike calculation
   useEffect(() => {
     let active = true;
-    const pollCg = async () => {
-      const [cgBookRes, spotPrices, velOracle] = await Promise.all([
-        fetchCoinGeckoPerpOrderBook(sel.perpAsset).catch(() => null),
-        fetchCoinGeckoSpotPrices().catch(() => ({})),
-        fetchVelocityOraclePrice(connection, sel.perpAsset).catch(() => null),
-      ]);
+    latestVelRef.current = null;
+    latestCgRef.current = null;
+    setLiveTrades([]);
+
+    const applyComposite = (pythQuote?: PriceQuote, callId?: string) => {
       if (!active) return;
-      const nextMarks: Record<string, number> = { ...spotPrices };
-      if (velOracle != null && velOracle > 0) {
-        setOraclePrice(velOracle);
-      } else if (cgBookRes?.indexPrice && cgBookRes.indexPrice > 0) {
-        setOraclePrice(cgBookRes.indexPrice);
+      const quotes: PriceQuote[] = [];
+      if (pythQuote) quotes.push(pythQuote);
+      if (latestVelRef.current && latestVelRef.current > 0) {
+        quotes.push({ source: "velocity", price: latestVelRef.current });
       }
-      if (cgBookRes) {
-        setCgBook(cgBookRes);
-        if (cgBookRes.lastPrice > 0) {
-          setLivePrice(cgBookRes.lastPrice);
-          nextMarks[sel.perpAsset] = cgBookRes.lastPrice;
-          setCandles((prev) => {
-            if (prev.length === 0) return prev;
-            const last = prev[prev.length - 1];
-            return [
-              ...prev.slice(0, -1),
-              {
-                ...last,
-                high: Math.max(last.high, cgBookRes.lastPrice),
-                low: Math.min(last.low, cgBookRes.lastPrice),
-                close: cgBookRes.lastPrice,
-              },
-            ];
-          });
-        }
+      if (latestCgRef.current && latestCgRef.current > 0) {
+        quotes.push({ source: "coingecko", price: latestCgRef.current });
       }
-      if (Object.keys(nextMarks).length > 0) {
-        setMarkPrices((prev) => ({ ...prev, ...nextMarks }));
+      const composite = calculateCompositePrice(quotes, {
+        prevPrice: livePriceRef.current > 0 ? livePriceRef.current : undefined,
+      });
+      if (!composite || composite.price <= 0) return;
+
+      const prevP = livePriceRef.current;
+      const nextPrice = Number(composite.price.toFixed(4));
+      livePriceRef.current = nextPrice;
+      setLivePrice(nextPrice);
+
+      setCgBook((prev) =>
+        buildOrderBookFromCompositePrice({
+          symbol: prev?.symbol || `${sel.perpAsset}-USD`,
+          price: nextPrice,
+          confidenceUsd: composite.confidenceUsd,
+          nSigFigs: nSigFigsRef.current,
+          volume24hUsd: prev?.volume24hUsd,
+          fundingRate: prev?.fundingRate,
+          openInterestUsd: prev?.openInterestUsd,
+          h24ChangePct: prev?.h24ChangePct,
+          callId: callId || prev?.callId,
+        })
+      );
+
+      setCandles((prev) => {
+        if (prev.length === 0) return prev;
+        const last = prev[prev.length - 1];
+        return [
+          ...prev.slice(0, -1),
+          {
+            ...last,
+            high: Math.max(last.high, nextPrice),
+            low: Math.min(last.low, nextPrice),
+            close: nextPrice,
+          },
+        ];
+      });
+
+      setMarkPrices((prev) => ({ ...prev, [sel.perpAsset]: nextPrice }));
+
+      if (prevP > 0 && Math.abs(nextPrice - prevP) > 0) {
+        const tickSize = Number((0.05 + (Math.abs(nextPrice - prevP) * 10) % 2.5).toFixed(3));
+        setLiveTrades((prev) => [
+          {
+            px: nextPrice,
+            sz: tickSize,
+            side: nextPrice >= prevP ? "B" : "A",
+            time: Date.now(),
+          },
+          ...prev.slice(0, 29),
+        ]);
       }
     };
-    const fastTimer = setInterval(pollCg, 3000);
+
+    const unsubPyth = subscribePythProxyStream(
+      [sel.perpAsset],
+      (tick) => {
+        applyComposite(
+          {
+            source: "pyth",
+            price: tick.price,
+            confidenceUsd: tick.confidenceUsd,
+            timestampMs: tick.publishTimeMs,
+          },
+          tick.callId
+        );
+      },
+      setPythConnected
+    );
+
+    const pollAnchors = async () => {
+      const [velOracle, spotPrices] = await Promise.all([
+        fetchVelocityOraclePrice(connection, sel.perpAsset).catch(() => null),
+        fetchCoinGeckoSpotPrices().catch(() => ({} as Record<string, number>)),
+      ]);
+      if (!active) return;
+
+      if (velOracle != null && velOracle > 0) {
+        latestVelRef.current = velOracle;
+        setOraclePrice(velOracle);
+      }
+      const cgSpot = spotPrices[sel.perpAsset];
+      if (cgSpot != null && cgSpot > 0) {
+        latestCgRef.current = cgSpot;
+      }
+      if (Object.keys(spotPrices).length > 0) {
+        setMarkPrices((prev) => ({ ...prev, ...spotPrices }));
+      }
+      applyComposite();
+    };
+
+    pollAnchors();
+    const anchorTimer = setInterval(pollAnchors, 5000);
     return () => {
       active = false;
-      clearInterval(fastTimer);
+      unsubPyth();
+      clearInterval(anchorTimer);
     };
   }, [sel.perpAsset, connection]);
 
@@ -604,12 +695,12 @@ export function TokenDetailView({
       const activePmClient = PmAmmClient.fromProvider(
         new AnchorProvider(connection, activeWallet, { commitment: "confirmed" }),
         new PublicKey(PM_AMM_PROGRAM_ID),
-        new PublicKey(PM_AMM_MUSDC_MINT)
+        new PublicKey(PM_AMM_COLLATERAL_MINT)
       );
 
       if ((sel.equityAsset || hedgeEnabled) && selectedMarket && hedgeQuote) {
         const musdcAta = getAssociatedTokenAddressSync(
-          new PublicKey(PM_AMM_MUSDC_MINT),
+          new PublicKey(PM_AMM_COLLATERAL_MINT),
           activeKp.publicKey
         );
         const [solLamports, musdcBalRes] = await Promise.all([
@@ -625,7 +716,7 @@ export function TokenDetailView({
         const availMusdc = Number(musdcBalRes?.value?.uiAmount ?? 0);
         if (availMusdc < hedgeAmountMusdc) {
           throw new Error(
-            `Insufficient mUSDC for pm-AMM hedge (${availMusdc.toFixed(2)} mUSDC available, ${hedgeAmountMusdc.toFixed(2)} mUSDC required).`
+            `Insufficient USDC for pm-AMM hedge (${availMusdc.toFixed(2)} USDC available, ${hedgeAmountMusdc.toFixed(2)} USDC required).`
           );
         }
       }
@@ -646,7 +737,7 @@ export function TokenDetailView({
           variant: "success",
           title: "Gap Hedge Activated",
           message: `Activated ${sel.displaySymbol} 24/7 Gap Hedge on $PREDICT pm-AMM!`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
+          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
         });
         await loadData();
         return;
@@ -791,7 +882,7 @@ export function TokenDetailView({
             : hedgeEnabled
               ? `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x + pm-AMM Hedge${policyRegistered ? " & HedgePolicy PDA" : ""}!`
               : `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x via Velocity Perps.`,
-        explorerUrl: `https://explorer.solana.com/tx/${finalSig}?cluster=devnet`,
+        explorerUrl: `https://explorer.solana.com/tx/${finalSig}?cluster=mainnet-beta`,
       });
       await loadData();
     } catch (err: any) {
@@ -891,7 +982,7 @@ export function TokenDetailView({
             : `Closed ${item.asset}-PERP position and released margin.`,
         explorerUrl:
           sig !== "closed-local"
-            ? `https://explorer.solana.com/tx/${sig}?cluster=devnet`
+            ? `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`
             : undefined,
       });
     } catch (err: any) {
@@ -929,15 +1020,15 @@ export function TokenDetailView({
         showToast({
           variant: "info",
           title: "Order Not Filled Yet",
-          message: `Tx confirmed, but Velocity Devnet vAMM did not cross ${item.asset}-PERP order #${item.orderId} yet.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
+          message: `Tx confirmed, but Velocity vAMM did not cross ${item.asset}-PERP order #${item.orderId} yet.`,
+          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
         });
       } else {
         showToast({
           variant: "success",
           title: "Order Filled",
           message: `Filled ${item.asset}-PERP order #${item.orderId} against Velocity vAMM.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
+          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
         });
       }
       await loadData();
@@ -1021,7 +1112,7 @@ export function TokenDetailView({
         }}
       />
 
-      {/* <div className="flex-1 min-h-[360px] overflow-hidden border border-[#1e2f33] bg-[#0f1a1c]">
+       <div className="flex-1 min-h-[360px] overflow-hidden rounded-xl border border-[#1e2f33] bg-[#0f1a1c]">
         {activeOutcomeMarket && activeOutcomeState ? (
           <div className="p-3">
             <OutcomeProbabilityChart
@@ -1054,9 +1145,11 @@ export function TokenDetailView({
               openedAt: "On-chain",
             }))}
             liveMarkPrice={livePrice}
+            asks={orderBookRows.asks}
+            bids={orderBookRows.bids}
           />
         )}
-      </div> */}
+      </div>
     </div>
   );
 
@@ -1070,12 +1163,12 @@ export function TokenDetailView({
       spread={orderBookRows.spread}
       spreadPct={orderBookRows.spreadPct}
       candles={candles}
-      trades={[]}
+      trades={liveTrades}
       fundingRate={cgBook?.fundingRate}
       callId={cgBook?.callId}
       nSigFigs={nSigFigs}
       onChangeSigFigs={setNSigFigs}
-      wsConnected={Boolean(cgBook)}
+      wsConnected={pythConnected || Boolean(cgBook)}
     />
   );
 
@@ -1110,8 +1203,8 @@ export function TokenDetailView({
             showToast({
               variant: "success",
               title: `Bought ${outcomeSide.toUpperCase()}`,
-              message: `Swapped ${outcomeAmount} mUSDC on ${activeOutcomeTitle}.`,
-              explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
+              message: `Swapped ${outcomeAmount} USDC on ${activeOutcomeTitle}.`,
+              explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
             });
             await loadData();
           } catch (err: any) {
@@ -1227,21 +1320,21 @@ export function TokenDetailView({
   }
 
   return (
-    <div className="h-[calc(100vh-52px)] min-h-[680px] w-full overflow-hidden">
+    <div className="h-[calc(100vh-52px)] min-h-[680px] w-full overflow-hidden ">
       <Group
         orientation="horizontal"
         defaultLayout={bottomLayout}
         onLayoutChanged={onBottomLayoutChanged}
-        className="h-full w-full"
+        className="h-full w-full pl-1 pt-1 pr-1"
       >
-        <Panel id="trade-left" defaultSize="76%" minSize="55%"  className="min-w-0 min-h-0">
+        <Panel id="trade-left" defaultSize="76%" minSize="55%"  className="min-w-0 min-h-0 ">
           <Group
             orientation="vertical"
             defaultLayout={verticalLayout}
             onLayoutChanged={onVerticalLayoutChanged}
             className="h-full w-full"
           >
-            <Panel id="trade-top" defaultSize="66%" minSize="40%" className="min-h-0">
+            <Panel id="trade-top" defaultSize="66%" minSize="40%" className="min-h-0 ">
               <Group
                 orientation="horizontal"
                 defaultLayout={topLayout}
@@ -1264,16 +1357,11 @@ export function TokenDetailView({
           </Group>
         </Panel>
         <ResizeHandle orientation="horizontal" />
-        <Panel id="trade-right" defaultSize="24%" minSize="24%" maxSize="40%" className="min-w-0 min-h-0">
-          <Group orientation="vertical" className="h-full w-full">
-            <Panel id="trade-ticket" defaultSize="68%" minSize="40%" className="min-w-0 min-h-0 overflow-y-auto">
-              {ticketPane}
-            </Panel>
-            <ResizeHandle orientation="vertical" />
-            <Panel id="trade-margin" defaultSize="32%" minSize="18%" className="min-w-0 min-h-0 overflow-y-auto">
-              {marginPane}
-            </Panel>
-          </Group>
+        <Panel id="trade-right" defaultSize="24%" minSize="24%" maxSize="40%" className="min-w-0 min-h-0 overflow-y-auto">
+          <div className="flex min-h-full flex-col gap-1.5">
+            {ticketPane}
+            {marginPane}
+          </div>
         </Panel>
       </Group>
     </div>

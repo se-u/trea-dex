@@ -1,6 +1,6 @@
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { DEVNET_SPL_MINTS, getVelocityUsdtMint, PM_AMM_MUSDC_MINT, PROGRAM_ID, SOLANA_RPC_URL } from "../config";
+import { getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, PROGRAM_ID, SOLANA_RPC_URL, SPL_MINTS } from "../config";
 import type { AgentWalletInfo, OnChainPermitInfo, WalletBalance } from "../types";
 
 const LEGACY_STORAGE_PREFIX = "treasol-trading-account:";
@@ -96,33 +96,28 @@ export async function fetchOnChainWalletBalances(
   address: string
 ): Promise<WalletBalance> {
   const pubkey = new PublicKey(address);
-  let sol = 0;
-  let usdc = 0;
 
-  try {
-    const lamports = await connection.getBalance(pubkey, "confirmed");
-    sol = lamports / LAMPORTS_PER_SOL;
-  } catch {
-    sol = 0;
-  }
-
-  try {
-    const stableMint = new PublicKey(getVelocityUsdtMint());
-    const ata = getAssociatedTokenAddressSync(stableMint, pubkey);
-    const tokBal = await connection.getTokenAccountBalance(ata, "confirmed");
-    usdc = Number(tokBal.value.uiAmount ?? 0);
-  } catch {
+  const fetchSplBalance = async (mintAddress: string): Promise<number> => {
     try {
-      const usdcMint = new PublicKey(DEVNET_SPL_MINTS.USDC);
-      const ata = getAssociatedTokenAddressSync(usdcMint, pubkey);
+      const mint = new PublicKey(mintAddress);
+      const ata = getAssociatedTokenAddressSync(mint, pubkey);
       const tokBal = await connection.getTokenAccountBalance(ata, "confirmed");
-      usdc = Number(tokBal.value.uiAmount ?? 0);
+      return Number(tokBal.value.uiAmount ?? 0);
     } catch {
-      usdc = 0;
+      return 0;
     }
-  }
+  };
 
-  return { sol, usdc, isLiveRpc: true };
+  const [sol, usdc, usdt] = await Promise.all([
+    connection
+      .getBalance(pubkey, "confirmed")
+      .then((lamports) => lamports / LAMPORTS_PER_SOL)
+      .catch(() => 0),
+    fetchSplBalance(SPL_MINTS.USDC),
+    fetchSplBalance(getVelocityUsdtMint()),
+  ]);
+
+  return { sol, usdc, usdt, isLiveRpc: true };
 }
 
 export async function buildOnChainTradingAccount(
@@ -144,6 +139,7 @@ export async function buildOnChainTradingAccount(
     balance: bal,
     splBalances: {
       usdc: bal.usdc,
+      usdt: bal.usdt ?? 0,
       dUSDC: 0,
       dRAY: 0,
       usdp: 0,
@@ -152,7 +148,7 @@ export async function buildOnChainTradingAccount(
   };
 }
 
-export async function airdropDevnetSol(
+export async function airdropSol(
   connection: Connection,
   address: string,
   solAmount = 1
@@ -195,17 +191,12 @@ export async function fundTradingAccountViaSurfpool(
   connection: Connection,
   tradingPubkey: PublicKey,
   amount: number,
-  asset: "SOL" | "USDT" | "USDC" | "mUSDC"
+  asset: "SOL" | "USDT" | "USDC"
 ): Promise<string> {
   if (asset === "SOL") {
-    return airdropDevnetSol(connection, tradingPubkey.toBase58(), amount);
+    return airdropSol(connection, tradingPubkey.toBase58(), amount);
   }
-  const mint =
-    asset === "mUSDC"
-      ? PM_AMM_MUSDC_MINT
-      : asset === "USDT"
-        ? getVelocityUsdtMint()
-        : DEVNET_SPL_MINTS.USDC;
+  const mint = asset === "USDT" ? getVelocityUsdtMint() : PM_AMM_COLLATERAL_MINT;
   const ata = getAssociatedTokenAddressSync(new PublicKey(mint), tradingPubkey);
   const currentBal = await connection.getTokenAccountBalance(ata, "confirmed").catch(() => null);
   const currentUi = Number(currentBal?.value?.uiAmount ?? 0);
@@ -226,7 +217,7 @@ export async function fetchOnChainPermit(
     );
     const info = await connection.getAccountInfo(permitPda, "confirmed");
     const pdaAddress = permitPda.toBase58();
-    const explorerUrl = `https://explorer.solana.com/address/${pdaAddress}?cluster=devnet`;
+    const explorerUrl = `https://explorer.solana.com/address/${pdaAddress}`;
     if (!info || info.data.length < 116) {
       return {
         exists: false,

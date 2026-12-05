@@ -14,7 +14,7 @@ import {
 import { ensureTradingKeypair } from "../../lib/tradingAccount";
 import { useToastStore } from "../../store/useToastStore";
 import { useAppStore } from "../../store/useAppStore";
-import { StatusBadge } from "../ui";
+import { Select, StatusBadge } from "../ui";
 
 interface VerifiedProofState {
   mode: "live" | "mock";
@@ -130,7 +130,7 @@ export function ReclaimVerifyPanel({
   const [proof, setProof] = useState<VerifiedProofState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "mainnet-beta";
+  const clusterParam = "mainnet-beta";
   const sourceUrl = rule.sourceUrl || "https://www.federalreserve.gov/newsevents/pressreleases.htm";
 
   useEffect(() => {
@@ -288,29 +288,33 @@ export function ReclaimVerifyPanel({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] text-muted">Verification Mode</label>
-              <select
+              <Select
                 value={mode}
-                onChange={(e) => setMode(e.target.value as "mock" | "live")}
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-ink outline-none focus:border-mint"
-              >
-                <option value="mock">Mirror Proof (0 zkFetch quota)</option>
-                <option value="live" disabled={!liveConfigured}>
-                  {liveConfigured
-                    ? "Live zkFetch (@reclaimprotocol/zk-fetch)"
-                    : "Live zkFetch (configure .env)"}
-                </option>
-              </select>
+                onChange={setMode}
+                options={[
+                  { value: "mock", label: "Mirror Proof (0 zkFetch quota)" },
+                  {
+                    value: "live",
+                    label: liveConfigured
+                      ? "Live zkFetch (@reclaimprotocol/zk-fetch)"
+                      : "Live zkFetch (configure .env)",
+                    disabled: !liveConfigured,
+                  },
+                ]}
+                className="w-full py-2"
+              />
             </div>
             <div>
               <label className="mb-1 block text-[11px] text-muted">Attested Outcome</label>
-              <select
+              <Select
                 value={conditionMatched ? "matched" : "not_matched"}
-                onChange={(e) => setConditionMatched(e.target.value === "matched")}
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-ink outline-none focus:border-mint"
-              >
-                <option value="matched">Condition Matched (YES)</option>
-                <option value="not_matched">Condition Not Matched (NO)</option>
-              </select>
+                onChange={(val) => setConditionMatched(val === "matched")}
+                options={[
+                  { value: "matched", label: "Condition Matched (YES)" },
+                  { value: "not_matched", label: "Condition Not Matched (NO)" },
+                ]}
+                className="w-full py-2"
+              />
             </div>
           </div>
 

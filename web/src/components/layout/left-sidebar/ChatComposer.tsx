@@ -3,6 +3,7 @@ import { ThinkingOrb } from "thinking-orbs";
 import { BorderBeam } from "border-beam";
 import { MetalFx, useMetalBend } from "metal-fx";
 import { ArrowUpIcon, SparklesIcon, RefreshIcon, BoltIcon } from "../../ui/Icons";
+import { Select } from "../../ui";
 import { AiCreditBalance, ExecutionMode } from "../../../types";
 
 interface ChatComposerProps {
@@ -69,34 +70,23 @@ export function ChatComposer({
         />
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-            <div className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-panel border border-border text-[11px] text-ink">
-              <SparklesIcon size={11} />
-              <select
-                className="bg-transparent text-[11px] text-ink outline-none cursor-pointer max-w-[115px] truncate"
-                value={selectedModel}
-                onChange={(e) => onSelectModel?.(e.target.value)}
-                aria-label="Select AI model"
-              >
-                <option value="gpt-oss-120b" className="bg-panel text-ink">
-                  GPT-OSS 120B (2 cr)
-                </option>
-                <option value="qwen-3.8-27b" className="bg-panel text-ink">
-                  Qwen 3.8 27B (1 cr)
-                </option>
-                <option value="gemini-3-flash-preview" className="bg-panel text-ink">
-                  Gemini 3 Flash (2 cr)
-                </option>
-                <option value="gemini-2.5-flash" className="bg-panel text-ink">
-                  Gemini 2.5 Flash (2 cr)
-                </option>
-                <option value="gemini-2.5-flash-lite" className="bg-panel text-ink">
-                  Gemini 2.5 Lite (1 cr)
-                </option>
-                <option value="deterministic-mcp" className="bg-panel text-ink">
-                  Offline MCP (Free)
-                </option>
-              </select>
-            </div>
+            <Select
+              aria-label="Select AI model"
+              value={selectedModel}
+              onChange={(val) => onSelectModel?.(val)}
+              size="sm"
+              icon={<SparklesIcon size={11} />}
+              menuMinWidth={190}
+              options={[
+                { value: "gpt-oss-120b", label: "GPT-OSS 120B (2 cr)" },
+                { value: "qwen-3.8-27b", label: "Qwen 3.8 27B (1 cr)" },
+                { value: "gemini-3-flash-preview", label: "Gemini 3 Flash (2 cr)" },
+                { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash (2 cr)" },
+                { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Lite (1 cr)" },
+                { value: "deterministic-mcp", label: "Offline MCP (Free)" },
+              ]}
+              className="max-w-[140px] bg-panel py-1 text-[11px]"
+            />
 
             {onChangeExecutionMode && (
               <div

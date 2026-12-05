@@ -12,7 +12,7 @@ export function parseSolanaTxError(err: unknown): string {
     lower.includes("may not be used to pay transaction fees") ||
     lower.includes("found no record of a prior credit")
   ) {
-    return "Not enough gas fee (Devnet SOL) in Trading Account. Click Deposit → Airdrop 1 Devnet SOL.";
+    return "Not enough gas fee (SOL) in Trading Account. Click Deposit → Airdrop 1 SOL.";
   }
 
   if (
@@ -28,12 +28,12 @@ export function parseSolanaTxError(err: unknown): string {
   }
 
   if (lower.includes("blockhash not found") || lower.includes("expired")) {
-    return "Transaction expired on Devnet. Please retry.";
+    return "Transaction expired. Please retry.";
   }
 
   if (lower.includes("429") || lower.includes("rate limit") || lower.includes("too many requests")) {
-    return "Devnet RPC or faucet rate-limited. Please wait a moment and try again.";
+    return "Solana RPC rate-limited. Please wait a moment and try again.";
   }
 
-  return raw || "Transaction failed on Solana Devnet.";
+  return raw || "Transaction failed on Solana.";
 }

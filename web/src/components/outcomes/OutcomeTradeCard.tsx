@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Select } from "../ui";
 import { TokenBadge } from "../ui/Icons";
 
 interface OutcomeTradeCardProps {
@@ -64,18 +65,19 @@ export function OutcomeTradeCard({
             </button>
           ))}
         </div>
-        <select
+        <Select
           value={orderType}
-          onChange={(e) => setOrderType(e.target.value as "Market" | "Limit")}
-          className="cursor-pointer bg-transparent text-xs font-semibold text-ink outline-none"
-        >
-          <option value="Market" className="bg-panel text-ink">
-            Market
-          </option>
-          <option value="Limit" className="bg-panel text-ink">
-            Limit
-          </option>
-        </select>
+          onChange={setOrderType}
+          size="sm"
+          variant="ghost"
+          align="right"
+          menuMinWidth={110}
+          options={[
+            { value: "Market", label: "Market" },
+            { value: "Limit", label: "Limit" },
+          ]}
+          className="px-1.5 py-0.5 text-xs font-semibold text-ink"
+        />
       </div>
 
       <div className="flex items-center gap-2.5">
@@ -126,7 +128,7 @@ export function OutcomeTradeCard({
         )}
 
         <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-xs">
-          <span className="text-muted">Amount (mUSDC)</span>
+          <span className="text-muted">Amount (USDC)</span>
           <input
             type="number"
             min={1}
@@ -138,25 +140,26 @@ export function OutcomeTradeCard({
 
         <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-xs">
           <span className="text-muted">TIF</span>
-          <select
+          <Select
             value={tif}
-            onChange={(e) => setTif(e.target.value as "GTC" | "IOC")}
-            className="cursor-pointer bg-transparent font-mono font-semibold text-ink outline-none"
-          >
-            <option value="GTC" className="bg-panel text-ink">
-              GTC
-            </option>
-            <option value="IOC" className="bg-panel text-ink">
-              IOC
-            </option>
-          </select>
+            onChange={setTif}
+            size="sm"
+            variant="ghost"
+            align="right"
+            menuMinWidth={96}
+            options={[
+              { value: "GTC", label: "GTC" },
+              { value: "IOC", label: "IOC" },
+            ]}
+            className="px-1.5 py-0.5 font-mono font-semibold text-ink"
+          />
         </div>
       </div>
 
       <div className="space-y-1.5 border-t border-border pt-3 text-xs">
         <div className="flex justify-between">
           <span className="text-muted">Available to Trade</span>
-          <span className="font-mono text-ink">{availableMusdc.toFixed(2)} mUSDC</span>
+          <span className="font-mono text-ink">{availableMusdc.toFixed(2)} USDC</span>
         </div>
         <div className="flex justify-between">
           <span className="text-muted">Chance</span>

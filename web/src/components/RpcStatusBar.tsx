@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getActiveRpcPreset, RPC_PRESETS, setActiveRpcPreset, SOLANA_RPC_URL } from "../config";
+import { Select } from "./ui";
 
 type RpcHealth = "checking" | "online" | "offline";
 
@@ -64,26 +65,25 @@ export function RpcStatusBar() {
       ? "Offline"
       : "Checking...";
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-slate-200 shadow-lg backdrop-blur-md">
+    <div className="relative z-20 flex w-full items-center justify-between border-t border-white/15 bg-panel shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
+      <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-slate-200 backdrop-blur-md">
       <span className="flex items-center gap-1.5">
         <span className={`h-2 w-2 rounded-full ${dotClass}`} />
         <span className="font-medium text-slate-300">{statusLabel}</span>
       </span>
       <span className="h-3 w-px bg-white/15" />
-      <label className="flex items-center gap-1.5">
-        <select
-          aria-label="Active Solana RPC"
-          value={active.id}
-          onChange={(e) => handleSwitch(e.target.value)}
-          className="cursor-pointer rounded  px-1.5 py-0.5 text-xs font-medium text-emerald-300 ring-white/10 hover:ring-emerald-400/40"
-        >
-          {RPC_PRESETS.map((preset) => (
-            <option key={preset.id} value={preset.id} className="bg-slate-900 text-slate-100">
-              {preset.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Select
+        aria-label="Active Solana RPC"
+        value={active.id}
+        onChange={handleSwitch}
+        size="sm"
+        variant="ghost"
+        align="right"
+        menuMinWidth={160}
+        options={RPC_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
+        className="px-1.5 py-0.5 font-medium text-emerald-300"
+      />
+      </div>
     </div>
   );
 }

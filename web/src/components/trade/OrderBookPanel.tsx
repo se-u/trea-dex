@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Select, Tabs } from "../ui";
 import type { TokenChartCandle } from "./TokenTradingChart";
 
@@ -48,8 +48,36 @@ export function OrderBookPanel({
   onChangeSigFigs,
   wsConnected = false,
 }: OrderBookPanelProps) {
-  const maxAskTotal = asks[0]?.total || 1;
-  const maxBidTotal = bids[bids.length - 1]?.total || 1;
+  const rowsAreaRef = useRef<HTMLDivElement>(null);
+  const [rowsPerSide, setRowsPerSide] = useState(8);
+
+  useEffect(() => {
+    const el = rowsAreaRef.current;
+    if (!el) return;
+
+    const ROW_HEIGHT = 25;
+    const SPREAD_HEIGHT = 38;
+    const updateCount = () => {
+      const available = Math.max(0, el.clientHeight - SPREAD_HEIGHT);
+      const perSide = Math.max(3, Math.floor(available / (ROW_HEIGHT * 2)));
+      setRowsPerSide(perSide);
+    };
+
+    updateCount();
+    const observer = new ResizeObserver(updateCount);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [bookTab]);
+
+  const equalCount =
+    asks.length > 0 && bids.length > 0
+      ? Math.min(rowsPerSide, asks.length, bids.length)
+      : rowsPerSide;
+  const visibleAsks = asks.slice(-equalCount);
+  const visibleBids = bids.slice(0, equalCount);
+
+  const maxAskTotal = Math.max(...visibleAsks.map((r) => r.total), 1);
+  const maxBidTotal = Math.max(...visibleBids.map((r) => r.total), 1);
   const priceDecimals = nSigFigs >= 5 ? 3 : 2;
   const [hovered, setHovered] = useState<{
     side: "sell" | "buy";
@@ -62,8 +90,8 @@ export function OrderBookPanel({
     if (!hovered) return null;
     const slice =
       hovered.side === "sell"
-        ? asks.slice(hovered.index)
-        : bids.slice(0, hovered.index + 1);
+        ? visibleAsks.slice(hovered.index)
+        : visibleBids.slice(0, hovered.index + 1);
     if (slice.length === 0) return null;
     const totalSize = slice.reduce((acc, r) => acc + r.size, 0);
     const totalUsd = slice.reduce((acc, r) => acc + r.price * r.size, 0);
@@ -72,7 +100,7 @@ export function OrderBookPanel({
   })();
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col gap-2 border border-border bg-panel p-3 select-none">
+    <div className="relative flex h-full min-h-0 flex-col gap-2 border border-border bg-panel rounded-xl p-3 select-none">
       <Tabs
         variant="underline"
         fullWidth
@@ -86,20 +114,22 @@ export function OrderBookPanel({
 
       {bookTab === "book" ? (
         <div
-          className="flex flex-1 min-h-0 flex-col justify-between gap-0.5 overflow-y-auto font-mono text-xs text-ink"
+          className="flex flex-1 min-h-0 flex-col justify-between gap-0.5 overflow-hidden font-mono text-xs text-ink"
           onMouseLeave={() => setHovered(null)}
         >
           <div className="flex items-center justify-between pb-1 text-[10.5px] text-muted">
             {onChangeSigFigs ? (
               <Select
                 value={nSigFigs}
-                onChange={(e) => onChangeSigFigs(Number(e.target.value))}
+                onChange={onChangeSigFigs}
+                size="sm"
+                options={[
+                  { value: 5, label: "0.001" },
+                  { value: 4, label: "0.01" },
+                  { value: 3, label: "0.1" },
+                ]}
                 className="bg-card px-1.5 py-0.5 font-mono text-[10.5px]"
-              >
-                <option value={5}>0.001</option>
-                <option value={4}>0.01</option>
-                <option value={3}>0.1</option>
-              </Select>
+              />
             ) : (
               <span />
             )}
@@ -112,8 +142,9 @@ export function OrderBookPanel({
             <span className="text-right">Total ({symbol})</span>
           </div>
 
-          <div className="flex flex-col">
-            {asks.map((row, idx) => {
+          <div ref={rowsAreaRef} className="flex flex-1 min-h-0 flex-col justify-between">
+            <div className="flex flex-col">
+              {visibleAsks.map((row, idx) => {
               const depthPct = Math.min(100, (row.total / maxAskTotal) * 100);
               const isHighlighted =
                 hovered?.side === "sell" && idx >= hovered.index;
@@ -153,8 +184,8 @@ export function OrderBookPanel({
                   </span>
                 </div>
               );
-            })}
-          </div>
+              })}
+            </div>
 
           <div className="my-1 flex items-center justify-between border-y border-white/5 px-2 py-1.5 text-[11px]">
             <span className="font-semibold text-[#ef5350]">
@@ -163,8 +194,8 @@ export function OrderBookPanel({
             <span className="text-muted">{spreadPct.toFixed(3)}%</span>
           </div>
 
-          <div className="flex flex-col">
-            {bids.map((row, idx) => {
+            <div className="flex flex-col">
+              {visibleBids.map((row, idx) => {
               const depthPct = Math.min(100, (row.total / maxBidTotal) * 100);
               const isHighlighted =
                 hovered?.side === "buy" && idx <= hovered.index;
@@ -204,7 +235,8 @@ export function OrderBookPanel({
                   </span>
                 </div>
               );
-            })}
+              })}
+            </div>
           </div>
 
           {hovered && tooltipStats && (

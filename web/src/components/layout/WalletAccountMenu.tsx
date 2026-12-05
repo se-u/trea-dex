@@ -273,7 +273,7 @@ export function WalletAccountMenu({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const cluster = SOLANA_RPC_URL.includes("devnet") ? "?cluster=devnet" : "";
+                  const cluster = "";
                   window.open(
                     `https://explorer.solana.com/address/${activeAddress}${cluster}`,
                     "_blank",

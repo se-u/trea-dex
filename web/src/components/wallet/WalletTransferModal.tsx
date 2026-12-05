@@ -111,7 +111,7 @@ export function WalletTransferModal({
         <div className="flex flex-col gap-3 rounded-xl border border-mint/30 bg-card p-4">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-mint">
             <CheckIcon size={15} />
-            <span>Transfer Confirmed on Devnet</span>
+            <span>Transfer Confirmed</span>
           </div>
           <div className="flex items-center justify-between text-xs text-muted">
             <span>Sent</span>

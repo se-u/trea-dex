@@ -150,7 +150,7 @@ export function AgentDetailPanel({
       expandable: true,
       hint: isPerp
         ? "Pacifica Perpetuals telemetry & order routing."
-        : "Raydium Devnet AMM router (transaction-v1-devnet.raydium.io).",
+        : "Raydium AMM router (transaction-v1.raydium.io).",
     },
     {
       key: "leverage",
@@ -210,7 +210,7 @@ export function AgentDetailPanel({
     {
       key: "network",
       label: "Network",
-      value: "Solana Devnet",
+      value: "Solana Mainnet",
     },
   ];
 

@@ -23,7 +23,7 @@ import {
   type WalletTransferAsset as TransferAsset,
   type WalletTransferResponse as TransferResponse,
 } from "../components/wallet";
-import { API_BASE, DEVNET_SPL_MINTS } from "../config";
+import { API_BASE, SPL_MINTS } from "../config";
 import {
   CopyIcon,
   CheckIcon,
@@ -584,13 +584,13 @@ export function AgentWalletView({
       case "SOL":
         return undefined;
       case "USDC":
-        return DEVNET_SPL_MINTS.USDC;
+        return SPL_MINTS.USDC;
       case "dUSDC":
-        return DEVNET_SPL_MINTS.dUSDC;
+        return SPL_MINTS.dUSDC;
       case "dRAY":
-        return DEVNET_SPL_MINTS.dRAY;
+        return SPL_MINTS.dRAY;
       case "USDP":
-        return DEVNET_SPL_MINTS.USDP;
+        return SPL_MINTS.USDP;
     }
   };
 
@@ -647,7 +647,7 @@ export function AgentWalletView({
         atomicAmount: converted.atomic,
         destination: activeWallet.agentAddress,
         hash,
-        explorerUrl: `https://explorer.solana.com/tx/${hash}?cluster=devnet`,
+        explorerUrl: `https://explorer.solana.com/tx/${hash}`,
       });
       onRefreshWallet();
       await loadPortfolioData();

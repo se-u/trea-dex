@@ -5,11 +5,11 @@ export const PROGRAM_ID = "E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE";
 export const VELOCITY_PROGRAM_ID = "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P";
 // New Liquidation-Hedged Perps + $PREDICT pm-AMM constants
 export const PM_AMM_PROGRAM_ID = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
-export const PM_AMM_MUSDC_MINT = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
+export const PM_AMM_COLLATERAL_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const PERP_PM_RESOLVER_PROGRAM_ID = "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y";
 export const RECLAIM_ORG_ID = "1c327249-574c-43f6-ba52-b60045c18957";
 export const RECLAIM_WITNESS_ADDRESS = "0x244897572368eadf65bfbc5aec98d8e5443a9072";
-export const NETWORK = "devnet";
+export const NETWORK = "mainnet-beta";
 
 export interface RpcPreset {
   id: string;
@@ -26,10 +26,10 @@ export const RPC_PRESETS: RpcPreset[] = [
     wsUrl: "ws://127.0.0.1:8900",
   },
   {
-    id: "devnet",
-    label: "Solana Devnet",
-    rpcUrl: "https://api.devnet.solana.com",
-    wsUrl: "wss://api.devnet.solana.com",
+    id: "mainnet",
+    label: "Solana Mainnet",
+    rpcUrl: "https://api.mainnet-beta.solana.com",
+    wsUrl: "wss://api.mainnet-beta.solana.com",
   },
 ];
 
@@ -46,7 +46,7 @@ export function getActiveRpcPreset(): RpcPreset {
       id: "env",
       label: "Custom Env",
       rpcUrl: import.meta.env.VITE_SOLANA_RPC_URL,
-      wsUrl: import.meta.env?.VITE_SOLANA_WS_URL || "wss://api.devnet.solana.com",
+      wsUrl: import.meta.env?.VITE_SOLANA_WS_URL || "ws://127.0.0.1:8900",
     };
   }
   return RPC_PRESETS[0];
@@ -61,7 +61,7 @@ export function setActiveRpcPreset(id: string): void {
 const activeRpc = getActiveRpcPreset();
 export const SOLANA_RPC_URL = activeRpc.rpcUrl;
 export const SOLANA_WS_URL = activeRpc.wsUrl;
-export const SOLANA_EXPLORER_URL = `https://explorer.solana.com/address/${PERP_PM_RESOLVER_PROGRAM_ID}?cluster=devnet`;
+export const SOLANA_EXPLORER_URL = `https://explorer.solana.com/address/${PERP_PM_RESOLVER_PROGRAM_ID}`;
 
 export const PYTH_FEEDS = {
   SOL: {
@@ -99,18 +99,14 @@ export const PYTH_EQUITY_FEEDS = {
   },
 } as const;
 
-export const DEVNET_SPL_MINTS = {
-  USDC: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-  USDT_MAINNET: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-  USDT_DEVNET: "GqmEqYsy8EyvofDpmtFxK8zhYrgWgNokAtYoduQdL7v6",
-  mUSDC: PM_AMM_MUSDC_MINT,
+export const SPL_MINTS = {
+  USDC: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  USDT: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
   dUSDC: "USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT",
   dRAY: "DRay3aNHKdjZ4P4DoRnyxdKh6jBrf4HpjfDkQF7MFPpR",
   USDP: "USDPqRbLidFGufty2s3oizmDEKdqx7ePTqzDMbf5ZKM",
 } as const;
 
 export function getVelocityUsdtMint(): string {
-  return SOLANA_RPC_URL.includes("devnet")
-    ? DEVNET_SPL_MINTS.USDT_DEVNET
-    : DEVNET_SPL_MINTS.USDT_MAINNET;
+  return SPL_MINTS.USDT;
 }

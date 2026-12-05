@@ -8,7 +8,7 @@ import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ensureTradingKeypair, getTradingKeypair } from "../lib/tradingAccount";
 import { CreatePredictionMarketModal } from "../components/outcomes/CreatePredictionMarketModal";
 import { useAppStore } from "../store/useAppStore";
-import { PM_AMM_MUSDC_MINT, PM_AMM_PROGRAM_ID, SOLANA_RPC_URL } from "../config";
+import { PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID, SOLANA_RPC_URL } from "../config";
 import {
   decodeMarketName,
   fetchAllPmAmmMarkets,
@@ -58,7 +58,7 @@ export function TrySandboxView() {
       },
     } as unknown as Wallet;
     const provider = new AnchorProvider(connection, signerWallet, { commitment: "confirmed" });
-    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_MUSDC_MINT));
+    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_COLLATERAL_MINT));
   }, [connection, tradingKeypair]);
   const [markets, setMarkets] = useState<MarketListItem[]>([]);
   const [positions, setPositions] = useState<UserPosition[]>([]);

@@ -9,9 +9,9 @@ import {
 import { ActionButton, Button } from "../ui";
 import { useAppStore } from "../../store/useAppStore";
 import { useToastStore } from "../../store/useToastStore";
-import { DEVNET_SPL_MINTS, getVelocityUsdtMint, PM_AMM_MUSDC_MINT, SOLANA_RPC_URL } from "../../config";
+import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL } from "../../config";
 import {
-  airdropDevnetSol,
+  airdropSol,
   buildOnChainTradingAccount,
   ensureTradingKeypair,
   fundTradingAccountViaSurfpool,
@@ -81,16 +81,16 @@ export function AccountMarginSidebar({
     try {
       const kp = await ensureTradingKeypair(effectiveAddress, signMessage);
       bumpSessionVersion();
-      const sig = await airdropDevnetSol(connection, kp.publicKey.toBase58(), 1);
+      const sig = await airdropSol(connection, kp.publicKey.toBase58(), 1);
       const updated = await buildOnChainTradingAccount(connection, effectiveAddress);
       setAgentWallet(updated);
-      const msg = "Airdropped 1 Devnet SOL to Trading Account.";
+      const msg = "Airdropped 1 SOL to Trading Account.";
       setStatusMsg(msg);
       showToast({
         variant: "success",
         title: "Airdrop Confirmed",
         message: msg,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${SOLANA_RPC_URL.includes("devnet") ? "devnet" : "custom"}`,
+        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
       });
     } catch (err: any) {
       const msg = parseSolanaTxError(err);
@@ -118,7 +118,7 @@ export function AccountMarginSidebar({
     setVaultBusy(true);
     setStatusMsg(null);
     const surfpool = isSurfpoolRpc(SOLANA_RPC_URL);
-    const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "custom";
+    const clusterParam = "mainnet-beta";
     try {
       const kp = await ensureTradingKeypair(ownerKey, signMessage);
       bumpSessionVersion();
@@ -126,16 +126,12 @@ export function AccountMarginSidebar({
 
       if (kind === "deposit" && surfpool) {
         sig = await fundTradingAccountViaSurfpool(connection, kp.publicKey, amt, asset);
-      } else if (kind === "deposit" && (asset === "USDT" || asset === "USDC" || asset === "mUSDC")) {
+      } else if (kind === "deposit" && (asset === "USDT" || asset === "USDC")) {
         if (!publicKey || !sendTransaction) {
           throw new Error(`Connect your main Solana wallet to transfer ${asset} to Trading Account.`);
         }
         const mint = new PublicKey(
-          asset === "mUSDC"
-            ? PM_AMM_MUSDC_MINT
-            : asset === "USDT"
-              ? getVelocityUsdtMint()
-              : DEVNET_SPL_MINTS.USDC
+          asset === "USDT" ? getVelocityUsdtMint() : PM_AMM_COLLATERAL_MINT
         );
         const fromAta = getAssociatedTokenAddressSync(mint, publicKey);
         const toAta = getAssociatedTokenAddressSync(mint, kp.publicKey);
@@ -212,7 +208,7 @@ export function AccountMarginSidebar({
     }
     setVaultBusy(true);
     setStatusMsg(null);
-    const clusterParam = SOLANA_RPC_URL.includes("devnet") ? "devnet" : "custom";
+    const clusterParam = "mainnet-beta";
     try {
       const kp = getTradingKeypair(effectiveAddress) ?? (await ensureTradingKeypair(effectiveAddress, signMessage));
       bumpSessionVersion();
@@ -238,7 +234,7 @@ export function AccountMarginSidebar({
       const tx = new Transaction();
       let itemsMoved = 0;
 
-      for (const mintAddr of [getVelocityUsdtMint(), DEVNET_SPL_MINTS.USDC, PM_AMM_MUSDC_MINT]) {
+      for (const mintAddr of [getVelocityUsdtMint(), SPL_MINTS.USDC, PM_AMM_COLLATERAL_MINT]) {
         const mint = new PublicKey(mintAddr);
         const fromAta = getAssociatedTokenAddressSync(mint, kp.publicKey);
         const toAta = getAssociatedTokenAddressSync(mint, publicKey);
@@ -328,7 +324,7 @@ export function AccountMarginSidebar({
       : vaultState?.maxLeverage ?? 0;
 
   return (
-    <div className="flex flex-col gap-3 border border-border bg-panel p-3.5">
+    <div className="flex flex-col gap-3 border border-border bg-panel rounded-xl p-3.5">
       <div className="grid grid-cols-2 gap-2">
         <ActionButton
           variant="warmGold"

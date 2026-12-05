@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { AlertBanner, Button, IconButton, Modal } from "../ui";
+import { AlertBanner, Button, IconButton, Modal, Select } from "../ui";
 import { CloseIcon, TokenBadge } from "../ui/Icons";
 import { isSurfpoolRpc } from "../../lib/tradingAccount";
 
-export type DepositAsset = "USDT" | "USDC" | "mUSDC" | "SOL";
+export type DepositAsset = "USDT" | "USDC" | "SOL";
 
 interface DepositModalProps {
   open: boolean;
@@ -57,7 +57,7 @@ export function DepositModal({
       </div>
 
         <div className="flex flex-col items-center text-center gap-2 -mt-2">
-          <TokenBadge symbol={asset === "mUSDC" ? "usdc" : asset.toLowerCase()} size={36} />
+          <TokenBadge symbol={asset.toLowerCase()} size={36} />
           <h2 className="text-lg font-semibold text-ink">
             {isSurfpool ? `Fund ${asset} on Surfpool` : `Deposit ${asset} to Enable Trading`}
           </h2>
@@ -71,26 +71,29 @@ export function DepositModal({
         <div className="space-y-2.5 pt-1">
           <div className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs">
             <span className="text-muted">Asset</span>
-            <select
+            <Select
               value={asset}
-              onChange={(e) => {
-                const next = e.target.value as DepositAsset;
+              onChange={(next) => {
                 setAsset(next);
                 setAmount(next === "SOL" ? "1" : "100");
               }}
-              className="bg-transparent font-semibold text-ink outline-none cursor-pointer"
-            >
-              <option value="USDT" className="bg-panel text-ink">USDT (Perps Collateral)</option>
-              <option value="mUSDC" className="bg-panel text-ink">mUSDC (pm-AMM Hedge)</option>
-              <option value="USDC" className="bg-panel text-ink">USDC</option>
-              <option value="SOL" className="bg-panel text-ink">SOL (Gas / Rent)</option>
-            </select>
+              size="sm"
+              variant="ghost"
+              align="right"
+              menuMinWidth={200}
+              options={[
+                { value: "USDT", label: "USDT (Perps Collateral)" },
+                { value: "USDC", label: "USDC (pm-AMM Hedge)" },
+                { value: "SOL", label: "SOL (Gas / Rent)" },
+              ]}
+              className="px-1.5 py-0.5 font-semibold text-ink"
+            />
           </div>
 
           <div className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs">
             <span className="text-muted">Deposit Chain</span>
             <span className="font-semibold text-ink">
-              {isSurfpool ? "Surfpool Local (Instant)" : "Solana Devnet"}
+              {isSurfpool ? "Surfpool Local (Instant)" : "Solana Mainnet"}
             </span>
           </div>
 
@@ -136,7 +139,7 @@ export function DepositModal({
               onClick={onAirdropSol}
               className="w-full text-mint"
             >
-              {airdropping ? "Requesting 1 Devnet SOL..." : "Need Devnet SOL? Airdrop 1 SOL"}
+              {airdropping ? "Requesting 1 SOL..." : "Need SOL? Airdrop 1 SOL"}
             </Button>
           )}
         </div>

@@ -3,7 +3,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import {
-  PM_AMM_MUSDC_MINT,
+  PM_AMM_COLLATERAL_MINT,
   PM_AMM_PROGRAM_ID,
   SOLANA_RPC_URL,
 } from "../config";
@@ -20,7 +20,7 @@ export const StatsView: React.FC = () => {
   const connection = useMemo(() => new Connection(SOLANA_RPC_URL, "confirmed"), []);
   const client = useMemo(() => {
     const provider = new AnchorProvider(connection, READONLY_WALLET, { commitment: "confirmed" });
-    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_MUSDC_MINT));
+    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_COLLATERAL_MINT));
   }, [connection]);
 
   const [markets, setMarkets] = useState<MarketListItem[]>([]);
@@ -50,7 +50,7 @@ export const StatsView: React.FC = () => {
           Live On-Chain Traction (/stats)
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Direct Solana Devnet state via RPC · Zero mock metrics.
+          Direct Solana Mainnet state via Surfpool RPC · Zero mock metrics.
         </p>
       </div>
 
@@ -65,7 +65,7 @@ export const StatsView: React.FC = () => {
             pm-AMM Program
           </div>
           <a
-            href={`https://explorer.solana.com/address/${PM_AMM_PROGRAM_ID}?cluster=devnet`}
+            href={`https://explorer.solana.com/address/${PM_AMM_PROGRAM_ID}`}
             target="_blank"
             rel="noreferrer"
             className="mt-2 block font-mono text-xs text-mint hover:underline break-all"

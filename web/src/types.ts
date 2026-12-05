@@ -56,6 +56,7 @@ export interface McpToolCallRecord {
 export interface SplBalances {
   dUSDC: number;
   usdc: number;
+  usdt?: number;
   dRAY: number;
   usdp?: number;
 }
@@ -251,6 +252,7 @@ export interface ChatMessage {
 export interface WalletBalance {
   sol: number;
   usdc: number;
+  usdt?: number;
   isLiveRpc?: boolean;
 }
 
