@@ -87,10 +87,10 @@ export function TickerSelectorPopover({
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden="true" />
-      <div className="absolute left-0 top-full z-50 mt-1 w-[min(720px,92vw)] rounded-b-2xl border border-white/10 bg-[#141414] text-xs text-white shadow-2xl select-none">
+      <div className="absolute left-0 top-full z-50 mt-1 w-[min(720px,92vw)] rounded-b-2xl border border-border bg-panel text-xs text-ink shadow-2xl select-none">
         {/* Search Input */}
         <div className="p-3 pb-2">
-          <div className="flex items-center gap-2 rounded-lg bg-[#1e1e1e] px-3 py-2 text-[#8a8a8a]">
+          <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-2 text-muted">
             <SearchIcon size={14} />
             <input
               type="text"
@@ -98,13 +98,13 @@ export function TickerSelectorPopover({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search"
-              className="w-full bg-transparent text-xs text-white placeholder-[#666] outline-none"
+              className="w-full bg-transparent text-xs text-ink placeholder-muted/60 outline-none"
             />
           </div>
         </div>
 
         {/* Primary Tabs + Sort */}
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-3">
+        <div className="flex items-center justify-between border-b border-border px-3">
           <div className="flex items-center gap-5">
             {PRIMARY_TABS.map((tab) => (
               <button
@@ -113,8 +113,8 @@ export function TickerSelectorPopover({
                 onClick={() => setActiveTab(tab)}
                 className={`cursor-pointer border-b-2 py-2 text-xs font-medium transition ${
                   activeTab === tab
-                    ? "border-[#e6c79c] text-white"
-                    : "border-transparent text-[#7a7a7a] hover:text-white"
+                    ? "border-gold-ink text-ink"
+                    : "border-transparent text-muted hover:text-ink"
                 }`}
               >
                 {tab}
@@ -124,7 +124,7 @@ export function TickerSelectorPopover({
           <button
             type="button"
             onClick={() => setSortAsc((s) => !s)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#1e1e1e] px-2.5 py-1 text-[11px] text-[#a3a3a3] hover:text-white"
+            className="inline-flex cursor-pointer items-center gap-1 rounded bg-card px-2.5 py-1 text-[11px] text-muted hover:text-ink"
           >
             <span>Sort{sortAsc ? " A-Z" : ""}</span>
             <svg className="h-2.5 w-2.5" viewBox="0 0 10 6" fill="currentColor" aria-hidden="true">
@@ -142,8 +142,8 @@ export function TickerSelectorPopover({
               onClick={() => setActiveCat(cat)}
               className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                 activeCat === cat
-                  ? "bg-[#262626] text-white"
-                  : "text-[#7a7a7a] hover:text-white"
+                  ? "bg-hover text-ink"
+                  : "text-muted hover:text-ink"
               }`}
             >
               {cat}
@@ -152,7 +152,7 @@ export function TickerSelectorPopover({
         </div>
 
         {/* Table Header */}
-        <div className="grid grid-cols-12 px-3 py-1.5 text-[11px] text-[#6e6e6e]">
+        <div className="grid grid-cols-12 px-3 py-1.5 text-[11px] text-muted">
           <div className="col-span-6">Symbols</div>
           <div className="col-span-3 text-right">Category</div>
           <div className="col-span-3 text-right">Venue</div>
@@ -180,14 +180,14 @@ export function TickerSelectorPopover({
                   <button
                     type="button"
                     onClick={(e) => toggleFav(e, item.symbol)}
-                    className="cursor-pointer text-[#555] hover:text-[#e6c79c]"
+                    className="cursor-pointer text-muted hover:text-gold-ink"
                     aria-label={`Favorite ${item.symbol}`}
                   >
                     <svg
                       className="h-3.5 w-3.5"
                       viewBox="0 0 24 24"
-                      fill={isFav ? "#e6c79c" : "none"}
-                      stroke={isFav ? "#e6c79c" : "currentColor"}
+                      fill={isFav ? "var(--accent-primary)" : "none"}
+                      stroke={isFav ? "var(--accent-primary)" : "currentColor"}
                       strokeWidth="1.8"
                     >
                       <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -195,29 +195,29 @@ export function TickerSelectorPopover({
                   </button>
                   <TokenBadge symbol={item.badge} size={20} />
                   <div>
-                    <p className="font-medium text-white">{item.pair}</p>
-                    <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-[#8a8a8a]">
+                    <p className="font-medium text-ink">{item.pair}</p>
+                    <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-muted">
                       {item.leverageLabel}
                     </span>
                   </div>
                 </div>
-                <div className="col-span-3 text-right text-[#d4d4d4]">
+                <div className="col-span-3 text-right text-ink">
                   {item.category}
                 </div>
-                <div className="col-span-3 text-right font-mono text-[11px] text-[#d4d4d4]">
+                <div className="col-span-3 text-right font-mono text-[11px] text-ink">
                   {item.venue}
                 </div>
               </div>
             );
           })}
           {filtered.length === 0 && (
-            <div className="px-3 py-6 text-center text-xs text-[#7a7a7a]">
+            <div className="px-3 py-6 text-center text-xs text-muted">
               No matching markets found.
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/[0.07] px-3 py-2 text-[11px] text-[#7a7a7a]">
+        <div className="flex items-center justify-between border-t border-border px-3 py-2 text-[11px] text-muted">
           <span>Click a market to switch</span>
           <span className="font-mono">Esc Close</span>
         </div>

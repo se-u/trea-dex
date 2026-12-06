@@ -1,9 +1,18 @@
 import React, { useMemo, useState } from "react";
 import { AlertBanner, Button, ChipGroup, Input, Modal, ModalHeader, Select, Tabs } from "../ui";
-import { Connection, Keypair, PublicKey, sendAndConfirmTransaction } from "@solana/web3.js";
-import type { PmAmmClient } from "@pm-amm/sdk";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { useWallet } from "@solana/wallet-adapter-react";
 import { randomU48 } from "@pm-amm/sdk";
-import { PERP_PM_RESOLVER_PROGRAM_ID, PM_AMM_COLLATERAL_MINT, RECLAIM_ORG_ID } from "../../config";
+import { PERP_PM_RESOLVER_PROGRAM_ID, PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID, RECLAIM_ORG_ID } from "../../config";
+import { assertProgramsExecutable } from "../../lib/programGuards";
+import { InsufficientTradingSolError, MIN_INITIAL_LIQUIDITY_USDC } from "../../lib/pmAmmExec";
+import {
+  useCreatePredictionMarketMutation,
+  useTopUpTradingSolMutation,
+} from "../../hooks/mutations/usePmAmmMutations";
+import { useToastStore } from "../../store/useToastStore";
+import { isSurfpoolRpc } from "../../lib/tradingAccount";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import {
   buildCreateEventMarketTx,
   buildCreateVelocityMarketTx,
@@ -14,7 +23,6 @@ interface CreatePredictionMarketModalProps {
   open: boolean;
   onClose: () => void;
   connection: Connection;
-  pmClient: PmAmmClient;
   getSigner: () => Promise<Keypair>;
   onCreated: (marketPda: string) => void;
 }
@@ -28,14 +36,20 @@ const EXPIRY_PRESETS = [
   { label: "30D", secs: 30 * 86400 },
 ] as const;
 
-export function CreatePredictionMarketModal({
-  open,
+/** Gate: keeps the form's 12 state hooks and its subtree off the parent's render path while closed. */
+export function CreatePredictionMarketModal(props: CreatePredictionMarketModalProps) {
+  if (!props.open) return null;
+  return <CreatePredictionMarketDialog {...props} />;
+}
+
+function CreatePredictionMarketDialog({
   onClose,
   connection,
-  pmClient,
   getSigner,
   onCreated,
-}: CreatePredictionMarketModalProps) {
+}: Omit<CreatePredictionMarketModalProps, "open">) {
+  const wallet = useWallet();
+  const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
   const [tab, setTab] = useState<MarketTypeTab>("velocity");
   const [asset, setAsset] = useState<VelocityRuleAsset>("SOL");
   const [isGreaterOrEqual, setIsGreaterOrEqual] = useState<boolean>(true);
@@ -47,8 +61,13 @@ export function CreatePredictionMarketModal({
   const [sourceUrl, setSourceUrl] = useState<string>("https://");
   const [eventYesOnMatch, setEventYesOnMatch] = useState<boolean>(true);
 
-  const [submitting, setSubmitting] = useState(false);
+  const [needsSolTopUp, setNeedsSolTopUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const createMarketMutation = useCreatePredictionMarketMutation();
+  const topUpSolMutation = useTopUpTradingSolMutation();
+  const submitting = createMarketMutation.isPending;
+  const toppingUpSol = topUpSolMutation.isPending;
 
   const generatedVelocityTitle = useMemo(() => {
     const priceNum = Number(targetPrice) || 0;
@@ -57,32 +76,53 @@ export function CreatePredictionMarketModal({
     return `${asset} ${op} $${priceNum.toLocaleString("en-US")} (${horizon})`.slice(0, 64);
   }, [asset, isGreaterOrEqual, targetPrice, expirySecs]);
 
-  if (!open) return null;
+  const handleTopUpSol = async () => {
+    setError(null);
+    try {
+      const signer = await getSigner();
+      await topUpSolMutation.mutateAsync({
+        connection,
+        tradingPubkey: signer.publicKey,
+        mainWalletPubkey: wallet.publicKey ?? null,
+        sendTransaction: wallet.sendTransaction,
+        amountSol: 0.05,
+      });
+      setNeedsSolTopUp(false);
+    } catch (err: any) {
+      setError(err?.message || "Failed to top up SOL to Trading Account.");
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNeedsSolTopUp(false);
     const l0 = Number(initialLiquidity);
-    if (!Number.isFinite(l0) || l0 <= 0) {
-      setError("Initial liquidity L0 must be greater than 0.");
+    if (!Number.isFinite(l0) || l0 < MIN_INITIAL_LIQUIDITY_USDC) {
+      setError(`Initial liquidity L0 must be at least $${MIN_INITIAL_LIQUIDITY_USDC} USDC.`);
       return;
     }
 
-    setSubmitting(true);
+    const toastId = `create-market-milestone-${Date.now()}`;
     try {
       const signer = await getSigner();
+      await assertProgramsExecutable(
+        connection,
+        [PERP_PM_RESOLVER_PROGRAM_ID, PM_AMM_PROGRAM_ID],
+        "creating a prediction market"
+      );
       const marketId = randomU48();
       const nowSec = Math.floor(Date.now() / 1000);
       const expiry = nowSec + expirySecs;
       const collateralMint = new PublicKey(PM_AMM_COLLATERAL_MINT);
 
-      let marketPda: PublicKey;
+      let built: { tx: { instructions: any[] }; marketPda: PublicKey };
       if (tab === "velocity") {
         const target = Number(targetPrice);
         if (!Number.isFinite(target) || target <= 0) {
           throw new Error("Target price must be greater than 0.");
         }
-        const built = await buildCreateVelocityMarketTx({
+        built = await buildCreateVelocityMarketTx({
           connection,
           payer: signer.publicKey,
           collateralMint,
@@ -95,8 +135,6 @@ export function CreatePredictionMarketModal({
           isGreaterOrEqual,
           initialLiquidityUsdc: l0,
         });
-        await sendAndConfirmTransaction(connection, built.tx, [signer], { commitment: "confirmed" });
-        marketPda = built.marketPda;
       } else {
         if (!eventQuestion.trim()) {
           throw new Error("Event question is required.");
@@ -104,7 +142,7 @@ export function CreatePredictionMarketModal({
         if (!sourceUrl.startsWith("https://") && !sourceUrl.startsWith("http://")) {
           throw new Error("Official source URL must start with https:// or http://");
         }
-        const built = await buildCreateEventMarketTx({
+        built = await buildCreateEventMarketTx({
           connection,
           payer: signer.publicKey,
           collateralMint,
@@ -117,22 +155,32 @@ export function CreatePredictionMarketModal({
           eventYesOnMatch,
           initialLiquidityUsdc: l0,
         });
-        await sendAndConfirmTransaction(connection, built.tx, [signer], { commitment: "confirmed" });
-        marketPda = built.marketPda;
       }
 
-      await pmClient.send.depositLiquidity(marketPda, l0);
-      onCreated(marketPda.toBase58());
+      await createMarketMutation.mutateAsync({
+        connection,
+        signer,
+        marketPda: built.marketPda,
+        createIxs: built.tx.instructions,
+        amountUsdc: l0,
+        collateralMint,
+        onStepUpdate: (steps) =>
+          useToastStore
+            .getState()
+            .upsertMilestoneToast(toastId, steps, undefined, "Create Prediction Market"),
+      });
+      onCreated(built.marketPda.toBase58());
       onClose();
     } catch (err: any) {
+      if (err instanceof InsufficientTradingSolError) {
+        setNeedsSolTopUp(true);
+      }
       setError(err?.message || "Failed to create permissionless prediction market.");
-    } finally {
-      setSubmitting(false);
     }
   };
 
   return (
-    <Modal open onClose={onClose} size="lg">
+    <Modal open onClose={onClose} size="lg" backdropBlur={false}>
       <ModalHeader
         title="Create Prediction Market"
         subtitle="Permissionless & trustless: PDA resolver_authority locked on-chain."
@@ -284,10 +332,12 @@ export function CreatePredictionMarketModal({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-muted">Initial Liquidity L0 (USDC)</label>
+            <label className="mb-1 block text-[11px] text-muted">
+              Initial Liquidity L0 (min ${MIN_INITIAL_LIQUIDITY_USDC} USDC)
+            </label>
             <Input
               type="number"
-              min="1"
+              min={MIN_INITIAL_LIQUIDITY_USDC}
               step="any"
               value={initialLiquidity}
               onChange={(e) => setInitialLiquidity(e.target.value)}
@@ -297,15 +347,45 @@ export function CreatePredictionMarketModal({
           </div>
         </div>
 
-        {error && <AlertBanner variant="error">{error}</AlertBanner>}
+        {error && (
+          <div className="space-y-2">
+            <AlertBanner variant="error">{error}</AlertBanner>
+            {needsSolTopUp && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={toppingUpSol}
+                onClick={handleTopUpSol}
+                className="w-full"
+              >
+                {toppingUpSol
+                  ? "Topping up SOL..."
+                  : isSurfpoolRpc()
+                    ? "Airdrop 1 SOL to Trading Account"
+                    : "Top Up 0.05 SOL from Main Wallet"}
+              </Button>
+            )}
+          </div>
+        )}
 
         <div className="mt-2 flex items-center justify-end gap-2">
           <Button variant="secondary" size="md" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" size="md" disabled={submitting}>
-            {submitting ? "Deploying..." : "Create & Seed Market"}
-          </Button>
+          {gateState === "disconnected" ? (
+            <Button type="button" variant="primary" size="md" onClick={openConnectWallet}>
+              Connect Wallet
+            </Button>
+          ) : gateState === "locked" ? (
+            <Button type="button" variant="primary" size="md" onClick={openEstablishModal}>
+              Establish Connection
+            </Button>
+          ) : (
+            <Button type="submit" variant="primary" size="md" disabled={submitting}>
+              {submitting ? "Deploying..." : "Create & Seed Market"}
+            </Button>
+          )}
         </div>
       </form>
     </Modal>

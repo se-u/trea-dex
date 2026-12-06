@@ -1,13 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { usePollarAuth } from "../components/layout/PollarAuthBridge";
-import { ensureTradingKeypair, getTradingKeypair } from "../lib/tradingAccount";
+import { getTradingKeypair, isSurfpoolRpc, touchTradingSession } from "../lib/tradingAccount";
+import {
+  assertTradingAccountSolBalance,
+  executePmAmmClaimWinningsWithKeypair,
+  executePmAmmSwapWithKeypair,
+  MIN_PM_AMM_SOL_LAMPORTS,
+  topUpTradingAccountSolFromMainWallet,
+} from "../lib/pmAmmExec";
 import { parseSolanaTxError } from "../lib/solanaErrors";
+import { executePerpWithShield, ShieldExecutionError } from "../lib/executePerpWithShield";
 import { useToastStore } from "../store/useToastStore";
 import { useAppStore } from "../store/useAppStore";
 import {
@@ -17,6 +25,7 @@ import {
   deriveConditionalOrderPda,
 } from "../lib/trea-core";
 import {
+  buildAtomicPerpHedgeTx,
   buildRegisterHedgePolicyTx,
   fetchMarketRulesMap,
   type MarketRuleInfo,
@@ -72,7 +81,10 @@ import type { OrderHistoryItem } from "../components/trade/PerpOrderHistoryCard"
 import {
   decodeMarketName,
   fetchAllPmAmmMarkets,
+  fetchOnChainClockSeconds,
+  isMarketTradeable,
   marketState,
+  minOutput,
   quoteSwap,
   type MarketListItem,
 } from "../lib/predictive";
@@ -207,6 +219,7 @@ export function TokenDetailView({
   const [hedgeAmountMusdc, setHedgeAmountMusdc] = useState<number>(10);
 
   const [markets, setMarkets] = useState<MarketListItem[]>([]);
+  const [onChainNowSec, setOnChainNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
   const [marketRulesMap, setMarketRulesMap] = useState<Map<string, MarketRuleInfo>>(new Map());
   const [selectedMarketKey, setSelectedMarketKey] = useState<string>("");
   const [hedgeSideOverride, setHedgeSideOverride] = useState<"yes" | "no" | null>(null);
@@ -238,7 +251,9 @@ export function TokenDetailView({
     symbol.startsWith("OUT:") ? symbol : null
   );
   const [outcomeSide, setOutcomeSide] = useState<"yes" | "no">("yes");
+  const [outcomeTradeTab, setOutcomeTradeTab] = useState<"buy" | "sell">("buy");
   const [outcomeAmount, setOutcomeAmount] = useState<number>(10);
+  const [outcomeSlippageBps, setOutcomeSlippageBps] = useState<number>(500);
 
   const showToast = useToastStore((s) => s.showToast);
   const {
@@ -250,8 +265,31 @@ export function TokenDetailView({
     setTradeBottomTab: setBottomTab,
     sessionVersion,
     bumpSessionVersion,
+    ticketPrefill,
+    setTicketPrefill,
   } = useAppStore();
+  useEffect(() => {
+    if (!ticketPrefill) return;
+    setSide(ticketPrefill.side);
+    if (typeof ticketPrefill.leverage === "number" && ticketPrefill.leverage >= 1) {
+      setLeverage(ticketPrefill.leverage);
+    }
+    if (typeof ticketPrefill.collateralUsdc === "number" && ticketPrefill.collateralUsdc > 0) {
+      setCollateralUsdc(ticketPrefill.collateralUsdc);
+    }
+    if (typeof ticketPrefill.hedgeAmountMusdc === "number" && ticketPrefill.hedgeAmountMusdc > 0) {
+      setHedgeEnabled(true);
+      setHedgeAmountMusdc(ticketPrefill.hedgeAmountMusdc);
+    }
+    if (ticketPrefill.pmMarketPubkey) {
+      setSelectedMarketKey(ticketPrefill.pmMarketPubkey);
+      setHedgeManualPick(true);
+    }
+    setTicketPrefill(null);
+  }, [ticketPrefill, setTicketPrefill]);
+
   const [submitting, setSubmitting] = useState(false);
+  const [toppingUpSol, setToppingUpSol] = useState(false);
   const [closingKey, setClosingKey] = useState<string | null>(null);
   const [fillingKey, setFillingKey] = useState<string | null>(null);
 
@@ -268,8 +306,11 @@ export function TokenDetailView({
     if (!effectiveAddress) {
       throw new Error("Connect a Solana wallet first.");
     }
-    const kp = await ensureTradingKeypair(effectiveAddress, wallet.signMessage);
-    bumpSessionVersion();
+    const kp = getTradingKeypair(effectiveAddress);
+    if (!kp) {
+      throw new Error("Trading session locked. Click 'Establish Connection' first.");
+    }
+    touchTradingSession(effectiveAddress);
     return kp;
   };
 
@@ -352,20 +393,28 @@ export function TokenDetailView({
         .catch(() => {});
     }
 
-    const [mList, rulesMap, perpsList, indexedHist, velUsdt] = await Promise.all([
+    const [mList, rulesMap, perpsList, indexedHist, velUsdt, chainNow] = await Promise.all([
       fetchAllPmAmmMarkets(pmAmmClient).catch(() => []),
       fetchMarketRulesMap(connection).catch(() => new Map<string, MarketRuleInfo>()),
       userPubkey ? fetchVelocityUserPerps(connection, userPubkey).catch(() => []) : Promise.resolve([]),
       userPubkey ? fetchIndexedOrderHistory(userPubkey.toBase58()).catch(() => []) : Promise.resolve([]),
       userPubkey ? fetchVelocityDepositedUsdt(connection, userPubkey).catch(() => 0) : Promise.resolve(0),
+      fetchOnChainClockSeconds(connection),
     ]);
+    setOnChainNowSec(chainNow);
     setMarketRulesMap(rulesMap);
     setVelocityUsdt(velUsdt);
     setVelocityHistory(indexedHist);
 
-    const activeMkts = mList.filter((m) => !marketState(m.account).resolved);
-    const finalMkts = activeMkts.length > 0 ? activeMkts : mList;
-    setMarkets(finalMkts);
+    const activeMkts = mList.filter((m) => isMarketTradeable(m.account, chainNow));
+    const nonExpiredMkts =
+      activeMkts.length > 0
+        ? activeMkts
+        : mList.filter((m) => {
+            const st = marketState(m.account, chainNow);
+            return !st.resolved && !st.expired;
+          });
+    setMarkets(nonExpiredMkts);
     setActivePerps([
       ...perpsList,
     ]);
@@ -408,14 +457,17 @@ export function TokenDetailView({
       }
       setUserOutcomes(outcomesList);
     }
-    if (!selectedMarketKey && finalMkts[0]) {
-      setSelectedMarketKey(finalMkts[0].publicKey.toBase58());
+    const selectedIsActive = nonExpiredMkts.some((m) => m.publicKey.toBase58() === selectedMarketKey);
+    if ((!selectedMarketKey || !selectedIsActive) && nonExpiredMkts[0]) {
+      setSelectedMarketKey(nonExpiredMkts[0].publicKey.toBase58());
     }
   }, [sel.feedId, interval, pmAmmClient, connection, effectiveAddress, selectedMarketKey]);
 
   useEffect(() => {
     loadData();
-    const timer = setInterval(loadData, 15000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") loadData();
+    }, 15000);
     return () => clearInterval(timer);
   }, [loadData]);
 
@@ -528,7 +580,9 @@ export function TokenDetailView({
     };
 
     pollAnchors();
-    const anchorTimer = setInterval(pollAnchors, 5000);
+    const anchorTimer = setInterval(() => {
+      if (document.visibilityState === "visible") pollAnchors();
+    }, 5000);
     return () => {
       active = false;
       unsubPyth();
@@ -552,14 +606,18 @@ export function TokenDetailView({
     const liq: Array<{ key: string; title: string; subtitle?: string; market: MarketListItem; rule: MarketRuleInfo }> = [];
     const evt: Array<{ key: string; title: string; subtitle?: string; market: MarketListItem; rule?: MarketRuleInfo }> = [];
     for (const m of markets) {
+      if (!isMarketTradeable(m.account, onChainNowSec)) continue;
       const key = m.publicKey.toBase58();
       const title = decodeMarketName(m.account.name as any, key.slice(0, 8));
       const rule = marketRulesMap.get(key);
+      const st = marketState(m.account, onChainNowSec);
+      const depthUsd = (st.x + st.y) / 2_000_000;
       if (rule && (rule.ruleKind === 0 || rule.ruleKind === 1) && rule.targetPriceUsd > 0) {
+        if (rule.asset !== sel.perpAsset) continue;
         liq.push({
           key,
           title,
-          subtitle: `$${rule.targetPriceUsd.toLocaleString("en-US")}`,
+          subtitle: `$${rule.targetPriceUsd.toLocaleString("en-US")} · $${depthUsd.toFixed(0)} LP`,
           market: m,
           rule,
         });
@@ -567,24 +625,29 @@ export function TokenDetailView({
         evt.push({
           key,
           title,
-          subtitle: rule?.ruleKind === 2 ? "zkTLS" : "pm-AMM",
+          subtitle: `${rule?.ruleKind === 2 ? "zkTLS" : "pm-AMM"} · $${depthUsd.toFixed(0)} LP`,
           market: m,
           rule,
         });
       }
     }
     return { liquidationGuardMarkets: liq, eventCatalystMarkets: evt };
-  }, [markets, marketRulesMap]);
+  }, [markets, marketRulesMap, onChainNowSec, sel.perpAsset]);
 
   // Auto-select closest Price-Threshold market to liquidation price when Protection is checked
   useEffect(() => {
-    if (!hedgeEnabled || hedgeManualPick || liquidationGuardMarkets.length === 0) return;
+    if (!hedgeEnabled || hedgeManualPick) return;
+    if (liquidationGuardMarkets.length === 0) {
+      if (selectedMarketKey) {
+        setSelectedMarketKey("");
+        setHedgeSideOverride(null);
+      }
+      return;
+    }
     const targetLiq = quote.estimatedLiquidationPriceUsd || livePrice;
-    const assetMatches = liquidationGuardMarkets.filter((m) => m.rule.asset === sel.perpAsset);
-    const pool = assetMatches.length > 0 ? assetMatches : liquidationGuardMarkets;
-    let best = pool[0];
+    let best = liquidationGuardMarkets[0];
     let bestDiff = Math.abs(best.rule.targetPriceUsd - targetLiq);
-    for (const item of pool.slice(1)) {
+    for (const item of liquidationGuardMarkets.slice(1)) {
       const diff = Math.abs(item.rule.targetPriceUsd - targetLiq);
       if (diff < bestDiff) {
         best = item;
@@ -595,11 +658,11 @@ export function TokenDetailView({
       setSelectedMarketKey(best.key);
       setHedgeSideOverride(null);
     }
-  }, [hedgeEnabled, hedgeManualPick, liquidationGuardMarkets, quote.estimatedLiquidationPriceUsd, livePrice, sel.perpAsset, selectedMarketKey]);
+  }, [hedgeEnabled, hedgeManualPick, liquidationGuardMarkets, quote.estimatedLiquidationPriceUsd, livePrice, selectedMarketKey]);
 
   const selectedMarket = useMemo(
-    () => markets.find((m) => m.publicKey.toBase58() === selectedMarketKey) ?? markets[0] ?? null,
-    [markets, selectedMarketKey]
+    () => markets.find((m) => m.publicKey.toBase58() === selectedMarketKey && isMarketTradeable(m.account, onChainNowSec)) ?? null,
+    [markets, selectedMarketKey, onChainNowSec]
   );
 
   const selectedMarketRule = useMemo(
@@ -627,12 +690,13 @@ export function TokenDetailView({
       return quoteSwap(
         selectedMarket.account,
         effectiveHedgeSide === "yes" ? "usdcToYes" : "usdcToNo",
-        rawIn
+        rawIn,
+        onChainNowSec
       );
     } catch {
       return null;
     }
-  }, [selectedMarket, hedgeAmountMusdc, effectiveHedgeSide]);
+  }, [selectedMarket, hedgeAmountMusdc, effectiveHedgeSide, onChainNowSec]);
 
   const orderBookRows = useMemo(() => {
     if (cgBook) {
@@ -664,7 +728,10 @@ export function TokenDetailView({
                 0
               )
           );
-    const availUsdc = (agentWallet?.splBalances?.usdc ?? walletBalance?.usdc ?? 0) + freeVelUsdt;
+    const availUsdc =
+      (agentWallet?.splBalances?.usdc ?? walletBalance?.usdc ?? 0) +
+      (agentWallet?.splBalances?.usdt ?? walletBalance?.usdt ?? 0) +
+      freeVelUsdt;
     const maxMarginUsd = availUsdc;
     if (!sel.equityAsset && collateralUsdc > maxMarginUsd) {
       showToast({
@@ -675,30 +742,10 @@ export function TokenDetailView({
       return;
     }
     setSubmitting(true);
+    const toastId = `trade-milestone-${Date.now()}`;
     try {
       const activeKp = await resolveActiveTradingKeypair();
-      const activeWallet = {
-        publicKey: activeKp.publicKey,
-        signTransaction: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(tx: T) => {
-          if ("version" in tx && typeof tx.sign === "function") tx.sign([activeKp]);
-          else if (typeof tx.partialSign === "function") tx.partialSign(activeKp);
-          return tx;
-        },
-        signAllTransactions: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(txs: T[]) => {
-          for (const tx of txs) {
-            if ("version" in tx && typeof tx.sign === "function") tx.sign([activeKp]);
-            else if (typeof tx.partialSign === "function") tx.partialSign(activeKp);
-          }
-          return txs;
-        },
-      } as unknown as Wallet;
-      const activePmClient = PmAmmClient.fromProvider(
-        new AnchorProvider(connection, activeWallet, { commitment: "confirmed" }),
-        new PublicKey(PM_AMM_PROGRAM_ID),
-        new PublicKey(PM_AMM_COLLATERAL_MINT)
-      );
-
-      if ((sel.equityAsset || hedgeEnabled) && selectedMarket && hedgeQuote) {
+      if (sel.equityAsset && selectedMarket && hedgeQuote) {
         const musdcAta = getAssociatedTokenAddressSync(
           new PublicKey(PM_AMM_COLLATERAL_MINT),
           activeKp.publicKey
@@ -727,12 +774,16 @@ export function TokenDetailView({
         }
         const rawIn = Math.round(hedgeAmountMusdc * 1_000_000);
         const minOut = Math.floor(hedgeQuote.out * 0.95);
-        const sig = await activePmClient.send.swap(
-          selectedMarket.publicKey,
-          quote.recommendedOutcome === "yes" ? "usdcToYes" : "usdcToNo",
-          rawIn,
-          minOut
-        );
+        const sig = await executePmAmmSwapWithKeypair({
+          connection,
+          signer: activeKp,
+          market: selectedMarket.publicKey,
+          marketAccount: selectedMarket.account,
+          direction: quote.recommendedOutcome === "yes" ? "usdcToYes" : "usdcToNo",
+          amountInRaw: rawIn,
+          minOutputRaw: minOut,
+          minSolLamports: 10_000_000,
+        });
         showToast({
           variant: "success",
           title: "Gap Hedge Activated",
@@ -743,33 +794,62 @@ export function TokenDetailView({
         return;
       }
 
+      await assertTradingAccountSolBalance(connection, activeKp.publicKey, 10_000_000);
+
       const sizeLamports = BigInt(
         Math.max(10_000_000, Math.round((quote.collateralUsdc / Math.max(solUsd, 1)) * 1e9))
       );
       const isLimit = opts?.orderType === "limit";
       const targetPrice = isLimit && opts?.limitPriceUsd && opts.limitPriceUsd > 0 ? opts.limitPriceUsd : livePrice;
-      const built = await buildOpenDriftPerpTx({
-        connection,
-        walletPubkey: activeKp.publicKey,
-        asset: sel.perpAsset,
-        side,
-        notionalUsd: quote.notionalUsd,
-        entryPriceUsd: livePrice,
-        collateralUsdc: quote.collateralUsdc,
-        solPriceUsd: sel.perpAsset === "SOL" ? livePrice : solUsd,
-        marginMode: opts?.marginMode ?? "Cross",
-        orderType: isLimit ? "limit" : "market",
-        limitPriceUsd: isLimit ? targetPrice : undefined,
-        reduceOnly: opts?.reduceOnly,
-        postOnly: opts?.postOnly,
-      });
-      if ("version" in built.tx && typeof (built.tx as any).sign === "function") {
-        (built.tx as any).sign([activeKp]);
-      } else {
-        (built.tx as any).partialSign(activeKp);
+      const shieldActive = hedgeEnabled && Boolean(selectedMarket) && Boolean(hedgeQuote);
+      if (hedgeEnabled && !shieldActive) {
+        throw new Error(
+          `No live liquid hedge market matches ${sel.perpAsset}. Disable Shield or pick an Event Catalyst.`
+        );
       }
-      const perpSig = await connection.sendRawTransaction(built.tx.serialize());
-      await connection.confirmTransaction(perpSig, "confirmed");
+      const hedgeRawIn = Math.round(hedgeAmountMusdc * 1_000_000);
+      const shield = await executePerpWithShield({
+        connection,
+        signer: activeKp,
+        existingVelocityUsdt: velocityUsdt,
+        perp: {
+          asset: sel.perpAsset,
+          side,
+          notionalUsd: quote.notionalUsd,
+          entryPriceUsd: livePrice,
+          collateralUsdc: quote.collateralUsdc,
+          solPriceUsd: sel.perpAsset === "SOL" ? livePrice : solUsd,
+          marginMode: opts?.marginMode ?? "Cross",
+          orderType: isLimit ? "limit" : "market",
+          limitPriceUsd: isLimit ? targetPrice : undefined,
+          reduceOnly: opts?.reduceOnly,
+          postOnly: opts?.postOnly,
+        },
+        hedge:
+          shieldActive && selectedMarket && hedgeQuote
+            ? {
+                market: selectedMarket.publicKey,
+                marketAccount: selectedMarket.account,
+                direction: effectiveHedgeSide === "yes" ? "usdcToYes" : "usdcToNo",
+                amountInRaw: hedgeRawIn,
+                minOutputRaw: Math.max(1, minOutput(hedgeQuote, 500)),
+                registerPolicy: isSelectedLiquidationGuard
+                  ? {
+                      isLong: side === "long",
+                      hedgeIsYes: effectiveHedgeSide === "yes",
+                      entryPriceUsd: livePrice,
+                      liquidationPriceUsd: quote.estimatedLiquidationPriceUsd,
+                    }
+                  : undefined,
+              }
+            : undefined,
+        onStepUpdate: (steps) => useToastStore.getState().upsertMilestoneToast(toastId, steps),
+      });
+      const built = { baseAssetAmount: shield.baseAssetAmount, marketIndex: shield.marketIndex };
+      const perpSig = shield.perpSig;
+      let finalSig = shield.finalSig;
+      const policyRegistered = shield.policyRegistered;
+      const atomicExecuted = shield.atomic;
 
       let marketOrderResting = false;
       if (opts?.orderType !== "limit") {
@@ -837,63 +917,62 @@ export function TokenDetailView({
         await connection.sendRawTransaction(slTx.serialize());
       }
 
-      let finalSig = perpSig;
-      let policyRegistered = false;
-      if (hedgeEnabled && selectedMarket && hedgeQuote) {
-        const rawIn = Math.round(hedgeAmountMusdc * 1_000_000);
-        const minOut = Math.floor(hedgeQuote.out * 0.95);
-        finalSig = await activePmClient.send.swap(
-          selectedMarket.publicKey,
-          effectiveHedgeSide === "yes" ? "usdcToYes" : "usdcToNo",
-          rawIn,
-          minOut
-        );
-        if (isSelectedLiquidationGuard) {
-          const policyBuilt = await buildRegisterHedgePolicyTx({
-            connection,
-            user: activeKp.publicKey,
-            pmMarket: selectedMarket.publicKey,
-            perpMarketIndex: built.marketIndex,
-            isLong: side === "long",
-            hedgeIsYes: effectiveHedgeSide === "yes",
-            entryPriceUsd: livePrice,
-            liquidationPriceUsd: quote.estimatedLiquidationPriceUsd,
-            hedgeStakeRaw: BigInt(rawIn),
-          }).catch(() => null);
-          if (policyBuilt) {
-            policyBuilt.tx.sign(activeKp);
-            const policySig = await connection.sendRawTransaction(policyBuilt.tx.serialize());
-            await connection.confirmTransaction(policySig, "confirmed");
-            policyRegistered = true;
-          }
-        }
-      }
       showToast({
         variant: isLimit || marketOrderResting ? "info" : "success",
         title: isLimit
           ? "Limit Order Placed"
           : marketOrderResting
             ? "Order Resting in Open Orders"
-            : "Order Filled On-Chain",
+            : atomicExecuted
+              ? "Atomic 1-Tx Execution Confirmed"
+              : "Order Filled On-Chain",
         message: isLimit
           ? `Placed ${side.toUpperCase()} ${sel.displaySymbol} Limit @ $${targetPrice.toFixed(2)} in Open Orders.`
           : marketOrderResting
             ? `USDT margin deposited & ${side.toUpperCase()} ${sel.displaySymbol} order placed in Open Orders (awaiting vAMM fill).`
             : hedgeEnabled
-              ? `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x + pm-AMM Hedge${policyRegistered ? " & HedgePolicy PDA" : ""}!`
+              ? `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x + pm-AMM Shield${policyRegistered ? " & HedgePolicy PDA" : ""}${atomicExecuted ? " (1-Tx Atomic)" : ""}.`
               : `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x via Velocity Perps.`,
         explorerUrl: `https://explorer.solana.com/tx/${finalSig}?cluster=mainnet-beta`,
       });
       await loadData();
     } catch (err: any) {
-      showToast({
-        variant: "error",
-        title: "Order Failed",
-        message: parseSolanaTxError(err),
-      });
+      if (err instanceof ShieldExecutionError) {
+        armShieldRetry(toastId, err, () => handlePlaceOrder(opts));
+      } else {
+        showToast({
+          variant: "error",
+          title: "Order Failed",
+          message: parseSolanaTxError(err),
+        });
+      }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const armShieldRetry = (
+    toastId: string,
+    err: ShieldExecutionError,
+    rerun: () => Promise<void>
+  ) => {
+    const store = useToastStore.getState();
+    const current = store.milestoneToasts.find((t) => t.id === toastId)?.steps ?? [];
+    store.upsertMilestoneToast(toastId, current, () => {
+      if (!err.retry) {
+        useToastStore.getState().dismissToast(toastId);
+        void rerun();
+        return;
+      }
+      setSubmitting(true);
+      err
+        .retry()
+        .then(() => loadData())
+        .catch((e) => {
+          if (e instanceof ShieldExecutionError) armShieldRetry(toastId, e, rerun);
+        })
+        .finally(() => setSubmitting(false));
+    });
   };
 
   const handleCloseItem = async (item: ActivePerpItem, key: string) => {
@@ -1065,9 +1144,51 @@ export function TokenDetailView({
   }, [selectedOutcomeSymbol, markets]);
 
   const activeOutcomeState = useMemo(
-    () => (activeOutcomeMarket ? marketState(activeOutcomeMarket.account) : null),
-    [activeOutcomeMarket]
+    () => (activeOutcomeMarket ? marketState(activeOutcomeMarket.account, onChainNowSec) : null),
+    [activeOutcomeMarket, onChainNowSec]
   );
+  const activeOutcomePosition = useMemo(
+    () =>
+      activeOutcomeMarket
+        ? userOutcomes.find((u) => u.market.publicKey.toBase58() === activeOutcomeMarket.publicKey.toBase58()) ?? null
+        : null,
+    [activeOutcomeMarket, userOutcomes]
+  );
+  const activeOutcomeQuote = useMemo(() => {
+    if (!activeOutcomeMarket || !activeOutcomeState) return null;
+    if (activeOutcomeState.resolved || activeOutcomeState.expired || outcomeAmount <= 0) return null;
+    try {
+      const dir =
+        outcomeTradeTab === "sell"
+          ? outcomeSide === "yes"
+            ? "yesToUsdc"
+            : "noToUsdc"
+          : outcomeSide === "yes"
+            ? "usdcToYes"
+            : "usdcToNo";
+      return quoteSwap(
+        activeOutcomeMarket.account,
+        dir,
+        Math.round(outcomeAmount * 1_000_000),
+        onChainNowSec
+      );
+    } catch {
+      return null;
+    }
+  }, [activeOutcomeMarket, activeOutcomeState, outcomeTradeTab, outcomeSide, outcomeAmount, onChainNowSec]);
+  const activeOutcomePriceImpactPct = useMemo(() => {
+    if (!activeOutcomeState || !activeOutcomeQuote || activeOutcomeQuote.out <= 0) return null;
+    const spot = outcomeSide === "yes" ? activeOutcomeState.price : 1 - activeOutcomeState.price;
+    if (spot <= 0) return null;
+    const netIn = Math.round(outcomeAmount * 1_000_000) * 0.98;
+    const execPrice = outcomeTradeTab === "sell" ? activeOutcomeQuote.out / netIn : netIn / activeOutcomeQuote.out;
+    if (execPrice <= 0) return null;
+    const impact =
+      outcomeTradeTab === "sell"
+        ? ((spot - execPrice) / spot) * 100
+        : ((execPrice - spot) / spot) * 100;
+    return Math.max(0, impact);
+  }, [activeOutcomeState, activeOutcomeQuote, outcomeSide, outcomeAmount, outcomeTradeTab]);
   const activeOutcomeTitle = activeOutcomeMarket
     ? decodeMarketName(
         activeOutcomeMarket.account.name as any,
@@ -1112,7 +1233,7 @@ export function TokenDetailView({
         }}
       />
 
-       <div className="flex-1 min-h-[360px] overflow-hidden rounded-xl border border-[#1e2f33] bg-[#0f1a1c]">
+       <div className="flex-1 min-h-[360px] overflow-hidden rounded-xl border border-border bg-panel">
         {activeOutcomeMarket && activeOutcomeState ? (
           <div className="p-3">
             <OutcomeProbabilityChart
@@ -1179,33 +1300,122 @@ export function TokenDetailView({
         badge="sol"
         side={outcomeSide}
         onChangeSide={setOutcomeSide}
-        yesPct={Math.round((activeOutcomeState.x / Math.max(activeOutcomeState.x + activeOutcomeState.y, 1)) * 100)}
-        noPct={Math.round((activeOutcomeState.y / Math.max(activeOutcomeState.x + activeOutcomeState.y, 1)) * 100)}
+        yesPct={Math.round(activeOutcomeState.price * 100)}
+        noPct={100 - Math.round(activeOutcomeState.price * 100)}
+        tradeTab={outcomeTradeTab}
+        onChangeTradeTab={setOutcomeTradeTab}
         amountMusdc={outcomeAmount}
         onChangeAmountMusdc={setOutcomeAmount}
-        availableMusdc={Number(((activeOutcomeState.x + activeOutcomeState.y) / 1_000_000).toFixed(2))}
-        payoutUsd={outcomeAmount / Math.max(0.05, activeOutcomeState.x / Math.max(activeOutcomeState.x + activeOutcomeState.y, 1))}
-        isClosed={activeOutcomeState.resolved}
+        availableMusdc={agentWallet?.splBalances?.usdc ?? 0}
+        availableYesShares={activeOutcomePosition?.yesBalance ?? 0}
+        availableNoShares={activeOutcomePosition?.noBalance ?? 0}
+        payoutUsd={activeOutcomeQuote ? activeOutcomeQuote.out / 1_000_000 : 0}
+        priceImpactPct={activeOutcomePriceImpactPct}
+        slippageBps={outcomeSlippageBps}
+        onChangeSlippageBps={setOutcomeSlippageBps}
+        isClosed={activeOutcomeState.resolved || activeOutcomeState.expired}
         resolved={activeOutcomeState.resolved}
         submitting={submitting}
-        onSubmit={async () => {
+        solWarning={
+          agentWallet?.balance?.sol !== undefined &&
+          agentWallet.balance.sol < MIN_PM_AMM_SOL_LAMPORTS / LAMPORTS_PER_SOL
+            ? {
+                message: `Low Trading Account SOL (${agentWallet.balance.sol.toFixed(4)} SOL). Top up at least 0.01 SOL for gas & ATA rent.`,
+                onTopUpSol: async () => {
+                  setToppingUpSol(true);
+                  try {
+                    const activeKp = await resolveActiveTradingKeypair();
+                    await topUpTradingAccountSolFromMainWallet({
+                      connection,
+                      tradingPubkey: activeKp.publicKey,
+                      mainWalletPubkey: wallet.publicKey ?? null,
+                      sendTransaction: wallet.sendTransaction,
+                      amountSol: 0.05,
+                    });
+                    await loadData();
+                  } catch (err: any) {
+                    showToast({
+                      variant: "error",
+                      title: "Top Up Failed",
+                      message: parseSolanaTxError(err),
+                    });
+                  } finally {
+                    setToppingUpSol(false);
+                  }
+                },
+                toppingUp: toppingUpSol,
+                ctaLabel: isSurfpoolRpc()
+                  ? "Airdrop 1 SOL to Trading Account"
+                  : "Top Up 0.05 SOL from Main Wallet",
+              }
+            : null
+        }
+        onSubmit={async (opts) => {
           setSubmitting(true);
           try {
-            const rawIn = Math.round(outcomeAmount * 1_000_000);
-            const dir = outcomeSide === "yes" ? "usdcToYes" : "usdcToNo";
-            const q = quoteSwap(activeOutcomeMarket.account, dir, rawIn);
-            const sig = await pmAmmClient.send.swap(
-              activeOutcomeMarket.publicKey,
-              dir,
-              rawIn,
-              Math.floor(q.out * 0.95)
-            );
-            showToast({
-              variant: "success",
-              title: `Bought ${outcomeSide.toUpperCase()}`,
-              message: `Swapped ${outcomeAmount} USDC on ${activeOutcomeTitle}.`,
-              explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
-            });
+            const activeKp = await resolveActiveTradingKeypair();
+            if (opts?.tradeTab === "sell") {
+              if (activeOutcomeState.resolved) {
+                const sig = await executePmAmmClaimWinningsWithKeypair({
+                  connection,
+                  signer: activeKp,
+                  market: activeOutcomeMarket.publicKey,
+                  collateralMint: activeOutcomeMarket.account.collateralMint,
+                });
+                showToast({
+                  variant: "success",
+                  title: "Winnings Claimed",
+                  message: `Claimed resolved winnings on ${activeOutcomeTitle}.`,
+                  explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+                });
+              } else {
+                const dir = outcomeSide === "yes" ? "yesToUsdc" : "noToUsdc";
+                const avail =
+                  outcomeSide === "yes"
+                    ? activeOutcomePosition?.yesBalance ?? 0
+                    : activeOutcomePosition?.noBalance ?? 0;
+                const sellAmt = Math.min(outcomeAmount, avail);
+                const rawIn = Math.floor(sellAmt * 1_000_000);
+                if (rawIn <= 0) {
+                  throw new Error(`No ${outcomeSide.toUpperCase()} shares available to sell.`);
+                }
+                const q = quoteSwap(activeOutcomeMarket.account, dir, rawIn, onChainNowSec);
+                const sig = await executePmAmmSwapWithKeypair({
+                  connection,
+                  signer: activeKp,
+                  market: activeOutcomeMarket.publicKey,
+                  marketAccount: activeOutcomeMarket.account,
+                  direction: dir,
+                  amountInRaw: rawIn,
+                  minOutputRaw: Math.max(1, Math.floor((q.out * (10_000 - outcomeSlippageBps)) / 10_000)),
+                });
+                showToast({
+                  variant: "success",
+                  title: `Sold ${outcomeSide.toUpperCase()}`,
+                  message: `Sold ${sellAmt.toFixed(2)} ${outcomeSide.toUpperCase()} shares on ${activeOutcomeTitle}.`,
+                  explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+                });
+              }
+            } else {
+              const rawIn = Math.round(outcomeAmount * 1_000_000);
+              const dir = outcomeSide === "yes" ? "usdcToYes" : "usdcToNo";
+              const q = quoteSwap(activeOutcomeMarket.account, dir, rawIn, onChainNowSec);
+              const sig = await executePmAmmSwapWithKeypair({
+                connection,
+                signer: activeKp,
+                market: activeOutcomeMarket.publicKey,
+                marketAccount: activeOutcomeMarket.account,
+                direction: dir,
+                amountInRaw: rawIn,
+                minOutputRaw: Math.max(1, Math.floor((q.out * (10_000 - outcomeSlippageBps)) / 10_000)),
+              });
+              showToast({
+                variant: "success",
+                title: `Bought ${outcomeSide.toUpperCase()}`,
+                message: `Swapped ${outcomeAmount} USDC on ${activeOutcomeTitle}.`,
+                explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+              });
+            }
             await loadData();
           } catch (err: any) {
             showToast({

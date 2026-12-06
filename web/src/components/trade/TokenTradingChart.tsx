@@ -12,6 +12,7 @@ import {
 } from "lightweight-charts";
 import type { OpenPositionDetail } from "../../types";
 import type { OrderBookRow } from "./OrderBookPanel";
+import { getChartThemeTokens } from "../../lib/theme";
 
 export interface TokenChartCandle {
   time: number;
@@ -221,13 +222,14 @@ export function TokenTradingChart({
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const t = getChartThemeTokens();
 
     const chart = createChart(el, {
       width: el.clientWidth || 780,
       height: el.clientHeight || 440,
       layout: {
-        background: { type: ColorType.Solid, color: "#0b0c10" },
-        textColor: "#9ca3af",
+        background: { type: ColorType.Solid, color: t.bgBase },
+        textColor: t.textMuted,
         fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
         fontSize: 11,
       },
@@ -237,22 +239,22 @@ export function TokenTradingChart({
       },
       crosshair: {
         vertLine: {
-          color: "rgba(148, 163, 184, 0.35)",
+          color: "rgba(125, 146, 150, 0.35)",
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#1f2430",
+          labelBackgroundColor: t.bgElevated,
         },
         horzLine: {
-          color: "rgba(148, 163, 184, 0.35)",
+          color: "rgba(125, 146, 150, 0.35)",
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#1f2430",
+          labelBackgroundColor: t.bgElevated,
         },
       },
       rightPriceScale: {
-        borderColor: "#232630",
+        borderColor: t.borderSubtle,
         scaleMargins: { top: 0.12, bottom: 0.2 },
       },
       timeScale: {
-        borderColor: "#232630",
+        borderColor: t.borderSubtle,
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 6,
@@ -260,18 +262,18 @@ export function TokenTradingChart({
     });
 
     const cSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#2dd4bf",
-      downColor: "#f43f5e",
-      borderUpColor: "#2dd4bf",
-      borderDownColor: "#f43f5e",
-      wickUpColor: "#2dd4bf",
-      wickDownColor: "#f43f5e",
+      upColor: t.colorLong,
+      downColor: t.colorShort,
+      borderUpColor: t.colorLong,
+      borderDownColor: t.colorShort,
+      wickUpColor: t.colorLong,
+      wickDownColor: t.colorShort,
     });
 
     const vSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" },
       priceScaleId: "",
-      color: "rgba(45, 212, 191, 0.25)",
+      color: "rgba(80, 210, 193, 0.25)",
     });
     vSeries.priceScale().applyOptions({
       scaleMargins: { top: 0.82, bottom: 0 },
@@ -349,7 +351,7 @@ export function TokenTradingChart({
       candles.map((c) => ({
         time: c.time as UTCTimestamp,
         value: c.volume ?? 0,
-        color: c.close >= c.open ? "rgba(45, 212, 191, 0.24)" : "rgba(244, 63, 94, 0.24)",
+        color: c.close >= c.open ? "rgba(80, 210, 193, 0.24)" : "rgba(237, 112, 136, 0.24)",
       }))
     );
 
@@ -367,6 +369,7 @@ export function TokenTradingChart({
   useEffect(() => {
     const cSeries = candleSeriesRef.current;
     if (!cSeries) return;
+    const t = getChartThemeTokens();
 
     for (const line of priceLinesRef.current) {
       cSeries.removePriceLine(line);
@@ -379,7 +382,7 @@ export function TokenTradingChart({
         priceLinesRef.current.push(
           cSeries.createPriceLine({
             price: pos.entryPrice,
-            color: isShort ? "#fb7185" : "#2dd4bf",
+            color: isShort ? t.colorShort : t.colorLong,
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -393,7 +396,7 @@ export function TokenTradingChart({
           priceLinesRef.current.push(
             cSeries.createPriceLine({
               price: pos.liquidationPrice,
-              color: "#f59e0b",
+              color: t.colorWarning,
               lineWidth: 1,
               lineStyle: LineStyle.Dotted,
               axisLabelVisible: true,
@@ -455,7 +458,7 @@ export function TokenTradingChart({
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-xl">
-      <div className="relative flex-1 h-full w-full overflow-hidden rounded-xl bg-[#0b1416]">
+      <div className="relative flex-1 h-full w-full overflow-hidden rounded-xl bg-surface">
         <div ref={containerRef} className={chartView === "price" ? "h-full w-full" : "hidden"} />
 
         {chartView === "depth" && (() => {
@@ -528,12 +531,12 @@ export function TokenTradingChart({
                 >
                   <defs>
                     <linearGradient id="depthBidGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.35" />
-                      <stop offset="100%" stopColor="#2dd4bf" stopOpacity="0.03" />
+                      <stop offset="0%" stopColor="var(--color-long)" stopOpacity="0.35" />
+                      <stop offset="100%" stopColor="var(--color-long)" stopOpacity="0.03" />
                     </linearGradient>
                     <linearGradient id="depthAskGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.35" />
-                      <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.03" />
+                      <stop offset="0%" stopColor="var(--color-short)" stopOpacity="0.35" />
+                      <stop offset="100%" stopColor="var(--color-short)" stopOpacity="0.03" />
                     </linearGradient>
                   </defs>
 
@@ -541,8 +544,8 @@ export function TokenTradingChart({
                     const y = toY(maxTotal * ratio);
                     return (
                       <g key={ratio}>
-                        <line x1={PAD_L} y1={y} x2={W - PAD_R} y2={y} stroke="#1a2c30" strokeWidth="1" />
-                        <text x={W - PAD_R + 6} y={y + 3} fill="#7d9296" fontSize="10" fontFamily="monospace">
+                        <line x1={PAD_L} y1={y} x2={W - PAD_R} y2={y} stroke="var(--border-subtle)" strokeWidth="1" />
+                        <text x={W - PAD_R + 6} y={y + 3} fill="var(--text-muted)" fontSize="10" fontFamily="monospace">
                           {(maxTotal * ratio).toFixed(1)}
                         </text>
                       </g>
@@ -554,16 +557,16 @@ export function TokenTradingChart({
                     y1={PAD_T}
                     x2={midX}
                     y2={baseY}
-                    stroke="#475569"
+                    stroke="var(--border-handle)"
                     strokeWidth="1"
                     strokeDasharray="4 4"
                   />
 
                   {bidPaths.area && <path d={bidPaths.area} fill="url(#depthBidGrad)" />}
-                  {bidPaths.line && <path d={bidPaths.line} fill="none" stroke="#2dd4bf" strokeWidth="2" />}
+                  {bidPaths.line && <path d={bidPaths.line} fill="none" stroke="var(--color-long)" strokeWidth="2" />}
 
                   {askPaths.area && <path d={askPaths.area} fill="url(#depthAskGrad)" />}
-                  {askPaths.line && <path d={askPaths.line} fill="none" stroke="#f43f5e" strokeWidth="2" />}
+                  {askPaths.line && <path d={askPaths.line} fill="none" stroke="var(--color-short)" strokeWidth="2" />}
 
                   {xTicks.map((p, idx) => (
                     <text
@@ -571,7 +574,7 @@ export function TokenTradingChart({
                       x={toX(p)}
                       y={H - 8}
                       textAnchor="middle"
-                      fill="#7d9296"
+                      fill="var(--text-muted)"
                       fontSize="10"
                       fontFamily="monospace"
                     >
@@ -580,7 +583,7 @@ export function TokenTradingChart({
                   ))}
 
                   {bestBid > 0 && bestAsk > 0 && (
-                    <text x={midX} y={PAD_T + 12} textAnchor="middle" fill="#94a3b8" fontSize="10" fontFamily="monospace">
+                    <text x={midX} y={PAD_T + 12} textAnchor="middle" fill="var(--text-muted)" fontSize="10" fontFamily="monospace">
                       Mid {formatPrice(midPrice)}
                     </text>
                   )}
@@ -592,7 +595,7 @@ export function TokenTradingChart({
                   className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-full rounded-lg border border-border bg-panel/95 px-2.5 py-1.5 font-mono text-[10.5px] shadow-xl backdrop-blur-sm"
                   style={{ left: `${depthHover.xPct}%`, top: `${Math.max(18, depthHover.yPct - 3)}%` }}
                 >
-                  <div className={depthHover.side === "bid" ? "font-semibold text-[#2dd4bf]" : "font-semibold text-[#f43f5e]"}>
+                  <div className={depthHover.side === "bid" ? "font-semibold text-long" : "font-semibold text-short"}>
                     {depthHover.side === "bid" ? "Bid" : "Ask"} {formatPrice(depthHover.price)}
                   </div>
                   <div className="text-muted">
@@ -622,8 +625,8 @@ export function TokenTradingChart({
                         onClick={() => onChangeInterval(iv)}
                         className={`cursor-pointer rounded px-1.5 py-0.5 text-xs font-semibold transition-colors ${
                           active
-                            ? "text-[#50d2c1]"
-                            : "text-[#7d9296] hover:bg-[#162629] hover:text-[#e6f1f2]"
+                            ? "text-mint"
+                            : "text-muted hover:bg-hover hover:text-ink"
                         }`}
                       >
                         {iv}
@@ -633,27 +636,27 @@ export function TokenTradingChart({
                 </div>
                 {activeCandle && (
                   <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px]">
-                    <span className="text-[#7d9296]">
+                    <span className="text-muted">
                       O{" "}
-                      <span className={activeCandleBull ? "text-[#50d2c1]" : "text-[#ed7088]"}>
+                      <span className={activeCandleBull ? "text-long" : "text-short"}>
                         {formatPrice(activeCandle.open)}
                       </span>
                     </span>
-                    <span className="text-[#7d9296]">
+                    <span className="text-muted">
                       H{" "}
-                      <span className={activeCandleBull ? "text-[#50d2c1]" : "text-[#ed7088]"}>
+                      <span className={activeCandleBull ? "text-long" : "text-short"}>
                         {formatPrice(activeCandle.high)}
                       </span>
                     </span>
-                    <span className="text-[#7d9296]">
+                    <span className="text-muted">
                       L{" "}
-                      <span className={activeCandleBull ? "text-[#50d2c1]" : "text-[#ed7088]"}>
+                      <span className={activeCandleBull ? "text-long" : "text-short"}>
                         {formatPrice(activeCandle.low)}
                       </span>
                     </span>
-                    <span className="text-[#7d9296]">
+                    <span className="text-muted">
                       C{" "}
-                      <span className={activeCandleBull ? "text-[#50d2c1]" : "text-[#ed7088]"}>
+                      <span className={activeCandleBull ? "text-long" : "text-short"}>
                         {formatPrice(activeCandle.close)}
                       </span>
                     </span>
@@ -662,15 +665,15 @@ export function TokenTradingChart({
               </>
             ) : (
               <div className="flex items-center gap-3 font-mono text-[11px]">
-                <span className="text-[#7d9296]">
+                <span className="text-muted">
                   Best Bid{" "}
-                  <span className="text-[#2dd4bf]">
+                  <span className="text-long">
                     {depthData.bestBid > 0 ? formatPrice(depthData.bestBid) : "-"}
                   </span>
                 </span>
-                <span className="text-[#7d9296]">
+                <span className="text-muted">
                   Best Ask{" "}
-                  <span className="text-[#f43f5e]">
+                  <span className="text-short">
                     {depthData.bestAsk > 0 ? formatPrice(depthData.bestAsk) : "-"}
                   </span>
                 </span>
@@ -690,8 +693,8 @@ export function TokenTradingChart({
                 onClick={() => setChartView(mode)}
                 className={`cursor-pointer rounded px-2 py-0.5 text-[11px] font-semibold capitalize transition-colors ${
                   chartView === mode
-                    ? "bg-[#162629] text-[#50d2c1]"
-                    : "text-[#7d9296] hover:text-[#e6f1f2]"
+                    ? "bg-hover text-mint"
+                    : "text-muted hover:text-ink"
                 }`}
               >
                 {mode === "price" ? "Price" : "Depth"}
@@ -700,12 +703,12 @@ export function TokenTradingChart({
           </div>
         </div>
         {loading && candles.length === 0 && (
-          <div className="absolute inset-0 z-10 flex items-end bg-[#0b1416]/90 p-6" aria-label={`Loading ${symbol} chart`}>
+          <div className="absolute inset-0 z-10 flex items-end bg-surface/90 p-6" aria-label={`Loading ${symbol} chart`}>
             <div className="flex h-48 w-full items-end gap-2">
               {[42, 58, 52, 68, 62, 75, 70, 82, 66, 78, 86, 72, 64, 79, 88].map((h, idx) => (
                 <span
                   key={idx}
-                  className="flex-1 animate-pulse rounded-t bg-[#1e2f33]"
+                  className="flex-1 animate-pulse rounded-t bg-border"
                   style={{ height: `${h}%` }}
                 />
               ))}
@@ -719,16 +722,16 @@ export function TokenTradingChart({
             const isHovered = hoveredBubbleId === bubble.id || highlightedId === bubble.id;
             const kindCls =
               bubble.kind === "long"
-                ? "border-[#50d2c1] bg-[#132929] text-[#50d2c1]"
+                ? "border-long bg-long/15 text-long"
                 : bubble.kind === "short"
-                ? "border-[#ed7088] bg-[#2a151b] text-[#ed7088]"
-                : "border-[#7d9296] bg-[#121d20] text-[#e6f1f2]";
+                ? "border-short bg-short/15 text-short"
+                : "border-muted bg-card text-ink";
             return (
               <button
                 key={bubble.id}
                 type="button"
                 className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold shadow-md transition-transform ${kindCls} ${
-                  bubble.isOpenPosition ? "ring-2 ring-[#50d2c1]/30" : ""
+                  bubble.isOpenPosition ? "ring-2 ring-mint/30" : ""
                 } ${isHovered ? "z-30 scale-110" : "z-10"}`}
                 style={{ left: `${x}px`, top: `${y}px` }}
                 onMouseEnter={() => setHoveredBubbleId(bubble.id)}
@@ -758,43 +761,43 @@ export function TokenTradingChart({
 
             const badgeCls =
               bubble.kind === "long"
-                ? "bg-[#50d2c1]/15 text-[#50d2c1]"
+                ? "bg-long/15 text-long"
                 : bubble.kind === "short"
-                ? "bg-[#ed7088]/15 text-[#ed7088]"
-                : "bg-[#1e2f33] text-[#e6f1f2]";
+                ? "bg-short/15 text-short"
+                : "bg-border text-ink";
 
             return (
               <div
-                className={`pointer-events-none absolute z-40 w-64 rounded-xl border border-[#1e2f33] bg-[#0f1a1c]/95 p-3 shadow-xl backdrop-blur-sm ${posTransform}`}
+                className={`pointer-events-none absolute z-40 w-64 rounded-xl border border-border bg-panel/95 p-3 shadow-xl backdrop-blur-sm ${posTransform}`}
                 style={{ left: `${x}px`, top: `${y}px` }}
               >
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${badgeCls}`}>{bubble.title}</span>
-                  <span className="text-[10.5px] text-[#7d9296]">{bubble.venue}</span>
+                  <span className="text-[10.5px] text-muted">{bubble.venue}</span>
                 </div>
 
                 <div className="flex flex-col gap-1 font-mono text-[11px]">
-                  <div className="flex items-center justify-between text-[#7d9296]">
+                  <div className="flex items-center justify-between text-muted">
                     <span>{bubble.isOpenPosition ? "Entry Price" : "Fill Price"}</span>
-                    <b className="text-[#e6f1f2]">{formatPrice(bubble.price)}</b>
+                    <b className="text-ink">{formatPrice(bubble.price)}</b>
                   </div>
-                  <div className="flex items-center justify-between text-[#7d9296]">
+                  <div className="flex items-center justify-between text-muted">
                     <span>{bubble.kind === "swap" ? "Value / Size" : "Collateral"}</span>
-                    <b className="text-[#e6f1f2]">
+                    <b className="text-ink">
                       ${bubble.sizeUsd.toFixed(2)}
                       {bubble.leverage && bubble.leverage > 1 ? ` (${bubble.leverage}x)` : ""}
                     </b>
                   </div>
                   {bubble.sizeAsset !== undefined && bubble.sizeAsset > 0 && (
-                    <div className="flex items-center justify-between text-[#7d9296]">
+                    <div className="flex items-center justify-between text-muted">
                       <span>Quantity</span>
-                      <b className="text-[#e6f1f2]">{bubble.sizeAsset} {bubble.asset}</b>
+                      <b className="text-ink">{bubble.sizeAsset} {bubble.asset}</b>
                     </div>
                   )}
                   {hasPnl && (
-                    <div className="flex items-center justify-between text-[#7d9296]">
+                    <div className="flex items-center justify-between text-muted">
                       <span>{bubble.isOpenPosition ? "Unrealized PnL" : "Realized PnL"}</span>
-                      <b className={isProfit ? "text-[#50d2c1]" : "text-[#ed7088]"}>
+                      <b className={isProfit ? "text-long" : "text-short"}>
                         {isProfit ? "+" : "-"}${Math.abs(pnlVal).toFixed(2)}
                         {bubble.pnlPercent !== undefined
                           ? ` (${bubble.pnlPercent >= 0 ? "+" : ""}${bubble.pnlPercent.toFixed(2)}%)`
@@ -803,23 +806,23 @@ export function TokenTradingChart({
                     </div>
                   )}
                   {bubble.liquidationPrice && bubble.liquidationPrice > 0 && (
-                    <div className="flex items-center justify-between text-[#7d9296]">
+                    <div className="flex items-center justify-between text-muted">
                       <span>Liq. Price</span>
-                      <b className="text-amber-400">{formatPrice(bubble.liquidationPrice)}</b>
+                      <b className="text-amber">{formatPrice(bubble.liquidationPrice)}</b>
                     </div>
                   )}
                 </div>
 
                 {bubble.subtitle && (
-                  <div className="mt-2 border-t border-[#1e2f33] pt-1.5 text-[10.5px] text-[#7d9296]">{bubble.subtitle}</div>
+                  <div className="mt-2 border-t border-border pt-1.5 text-[10.5px] text-muted">{bubble.subtitle}</div>
                 )}
 
-                <div className="mt-2 flex items-center justify-between border-t border-[#1e2f33] pt-1.5 font-mono text-[10px] text-[#7d9296]">
+                <div className="mt-2 flex items-center justify-between border-t border-border pt-1.5 font-mono text-[10px] text-muted">
                   <span>
                     {new Date(bubble.timestamp).toLocaleString()}
                     {clampedEdge ? " · pinned left" : ""}
                   </span>
-                  {bubble.statusLabel && <span className="text-[#e6f1f2]">{bubble.statusLabel}</span>}
+                  {bubble.statusLabel && <span className="text-ink">{bubble.statusLabel}</span>}
                 </div>
               </div>
             );

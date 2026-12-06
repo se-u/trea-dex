@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertBanner, Button, IconButton, Modal, Select } from "../ui";
 import { CloseIcon, TokenBadge } from "../ui/Icons";
 import { isSurfpoolRpc } from "../../lib/tradingAccount";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 
 export type DepositAsset = "USDT" | "USDC" | "SOL";
 
@@ -31,12 +32,14 @@ export function DepositModal({
   const [asset, setAsset] = useState<DepositAsset>("USDT");
   const [amount, setAmount] = useState("100");
   const isSurfpool = isSurfpoolRpc();
+  const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
 
   if (!open) return null;
 
   const maxBalance = asset === "SOL" ? availableSol : availableUsdc;
   const parsedAmount = Number(amount) || 0;
-  const canSubmit = parsedAmount > 0 && !busy;
+  const canSubmit = gateState === "unlocked" && parsedAmount > 0 && !busy;
+  const highHotBalance = availableUsdc > 1000;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -118,20 +121,37 @@ export function DepositModal({
           </div>
         </div>
 
+        {highHotBalance && (
+          <AlertBanner variant="warning">
+            Trading Account holds ${availableUsdc.toFixed(2)} USDC. Keep only active trading
+            collateral here and sweep idle funds back to your main wallet.
+          </AlertBanner>
+        )}
+
         {statusMsg && <AlertBanner variant="info">{statusMsg}</AlertBanner>}
 
         <div className="space-y-2 pt-1">
-          <Button
-            variant="primary"
-            size="lg"
-            disabled={!canSubmit}
-            onClick={handleSubmit}
-            className="w-full"
-          >
-            {busy ? "Confirming on-chain..." : "Deposit"}
-          </Button>
+          {gateState === "disconnected" ? (
+            <Button variant="primary" size="lg" onClick={openConnectWallet} className="w-full">
+              Connect Wallet
+            </Button>
+          ) : gateState === "locked" ? (
+            <Button variant="primary" size="lg" onClick={openEstablishModal} className="w-full">
+              Establish Connection
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="lg"
+              disabled={!canSubmit}
+              onClick={handleSubmit}
+              className="w-full"
+            >
+              {busy ? "Confirming on-chain..." : "Deposit"}
+            </Button>
+          )}
 
-          {availableSol < 0.05 && (
+          {gateState === "unlocked" && availableSol < 0.05 && (
             <Button
               variant="secondary"
               size="md"

@@ -1,117 +1,110 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { AnchorProvider, Wallet } from "@anchor-lang/core";
-import { PmAmmClient } from "@pm-amm/sdk";
+import { Connection } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { ensureTradingKeypair, getTradingKeypair } from "../lib/tradingAccount";
+import { getTradingKeypair, touchTradingSession } from "../lib/tradingAccount";
 import { CreatePredictionMarketModal } from "../components/outcomes/CreatePredictionMarketModal";
 import { useAppStore } from "../store/useAppStore";
-import { PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID, SOLANA_RPC_URL } from "../config";
+import { SOLANA_RPC_URL } from "../config";
 import {
   decodeMarketName,
-  fetchAllPmAmmMarkets,
-  marketState,
-  type MarketListItem,
+  isMarketTradeable,
 } from "../lib/predictive";
-import { Button, EmptyState, SectionHeader, StatusBadge } from "../components/ui";
+import {
+  useChainNowQuery,
+  usePmAmmClient,
+  usePmAmmMarketsQuery,
+  usePmAmmUserPositionsQuery,
+} from "../hooks/queries/usePmAmmQueries";
+import { Button, EmptyState, SectionHeader, StatusBadge, Tabs } from "../components/ui";
+import { PageContainer } from "../components/layout/PageContainer";
 import { OutcomeCard } from "../components/outcomes/OutcomeCard";
 import { PmAmmOutcomeCardSkeleton } from "../components/outcomes/PmAmmOutcomeCard.skeleton";
 import { ROUTES } from "../router";
-
-interface UserPosition {
-  market: MarketListItem;
-  yesBalance: number;
-  noBalance: number;
-}
 
 export function TrySandboxView() {
   const navigate = useNavigate();
   const wallet = useWallet();
   const sessionVersion = useAppStore((s) => s.sessionVersion);
+  const agentWallet = useAppStore((s) => s.agentWallet);
+  const ownerAddress = wallet.publicKey?.toBase58() || agentWallet?.ownerAddress || "";
   const connection = useMemo(() => new Connection(SOLANA_RPC_URL, "confirmed"), []);
   const tradingKeypair = useMemo(
-    () => getTradingKeypair(wallet.publicKey?.toBase58() || ""),
-    [wallet.publicKey, sessionVersion]
+    () => getTradingKeypair(ownerAddress),
+    [ownerAddress, sessionVersion]
   );
-  const readKp = useMemo(() => tradingKeypair ?? Keypair.generate(), [tradingKeypair]);
-  const publicKey = readKp.publicKey;
-  const client = useMemo(() => {
-    const signerWallet = {
-      publicKey: readKp.publicKey,
-      signTransaction: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(tx: T) => {
-        if (tradingKeypair) {
-          if ("version" in tx && typeof tx.sign === "function") tx.sign([tradingKeypair]);
-          else if (typeof tx.partialSign === "function") tx.partialSign(tradingKeypair);
-        }
-        return tx;
-      },
-      signAllTransactions: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(txs: T[]) => {
-        if (tradingKeypair) {
-          for (const tx of txs) {
-            if ("version" in tx && typeof tx.sign === "function") tx.sign([tradingKeypair]);
-            else if (typeof tx.partialSign === "function") tx.partialSign(tradingKeypair);
-          }
-        }
-        return txs;
-      },
-    } as unknown as Wallet;
-    const provider = new AnchorProvider(connection, signerWallet, { commitment: "confirmed" });
-    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_COLLATERAL_MINT));
-  }, [connection, tradingKeypair]);
-  const [markets, setMarkets] = useState<MarketListItem[]>([]);
-  const [positions, setPositions] = useState<UserPosition[]>([]);
+  const client = usePmAmmClient(connection, tradingKeypair);
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [filterMode, setFilterMode] = useState<"live" | "all">("live");
 
-  const loadMarketsAndPositions = useCallback(async () => {
-    if (!client) return;
-    const mList = await fetchAllPmAmmMarkets(client).catch(() => []);
-    const active = mList.filter((m) => !marketState(m.account).resolved);
-    setMarkets(active.length > 0 ? active : mList);
+  const { data: allMarkets = [], isLoading: marketsLoading } = usePmAmmMarketsQuery(client, {
+    refetchInterval: 12_000,
+  });
+  const { data: chainNow } = useChainNowQuery(connection, { refetchInterval: 12_000 });
+  const liveMarkets = useMemo(
+    () => allMarkets.filter((m) => isMarketTradeable(m.account, chainNow)),
+    [allMarkets, chainNow]
+  );
+  const markets = filterMode === "live" ? liveMarkets : allMarkets;
 
-    if (publicKey && mList.length > 0) {
-      const tokenAccounts = await connection
-        .getParsedTokenAccountsByOwner(publicKey, { programId: TOKEN_PROGRAM_ID })
-        .catch(() => ({ value: [] as any[] }));
-      const mintBalances = new Map<string, number>();
-      for (const acc of tokenAccounts.value) {
-        const parsed = acc.account.data?.parsed?.info;
-        if (parsed?.mint && parsed?.tokenAmount?.uiAmount) {
-          mintBalances.set(parsed.mint, Number(parsed.tokenAmount.uiAmount));
-        }
-      }
-      const userPos: UserPosition[] = [];
-      for (const m of mList) {
-        const yesBal = mintBalances.get(m.account.yesMint.toBase58()) || 0;
-        const noBal = mintBalances.get(m.account.noMint.toBase58()) || 0;
-        if (yesBal > 0.001 || noBal > 0.001) {
-          userPos.push({ market: m, yesBalance: yesBal, noBalance: noBal });
-        }
-      }
-      setPositions(userPos);
+  const { data: positions = [] } = usePmAmmUserPositionsQuery(
+    connection,
+    tradingKeypair?.publicKey ?? null,
+    allMarkets
+  );
+
+  const openCreateModal = useCallback(() => setCreateModalOpen(true), []);
+  const closeCreateModal = useCallback(() => setCreateModalOpen(false), []);
+  const getSigner = useCallback(async () => {
+    if (!tradingKeypair) {
+      throw new Error("Trading session locked. Click 'Establish Connection' first.");
     }
-  }, [client, connection, publicKey]);
+    touchTradingSession(ownerAddress);
+    return tradingKeypair;
+  }, [tradingKeypair, ownerAddress]);
+  const handleMarketCreated = useCallback(() => {}, []);
 
-  useEffect(() => {
-    loadMarketsAndPositions();
-    const timer = setInterval(loadMarketsAndPositions, 12_000);
-    return () => clearInterval(timer);
-  }, [loadMarketsAndPositions]);
+  // Stable element identity: an unchanged `markets` array skips the whole card subtree.
+  const marketCards = useMemo(
+    () =>
+      markets.slice(0, 12).map((m) => {
+        const addr = m.publicKey.toBase58();
+        return (
+          <OutcomeCard
+            key={addr}
+            market={m}
+            onSelect={() => navigate(`${ROUTES.outcomes}/${addr}`)}
+            onPickOutcome={(outcome) =>
+              navigate(`${ROUTES.outcomes}/${addr}`, { state: { side: outcome } })
+            }
+          />
+        );
+      }),
+    [markets, navigate]
+  );
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 text-ink sm:px-6 lg:px-10">
+    <PageContainer>
       <SectionHeader
         eyebrow="Prediction Markets"
         title="Outcomes"
-        description="Select any market card to view pool liquidity, Pyth oracle rules, and trade YES/NO shares."
+        description="Pick an event to check the odds, see how results are verified, and trade YES or NO."
         rightSlot={
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Tabs
+              variant="segmented"
+              value={filterMode}
+              onChange={(v) => setFilterMode(v as "live" | "all")}
+              items={[
+                { value: "live", label: `Live (${liveMarkets.length})` },
+                { value: "all", label: `All (${allMarkets.length})` },
+              ]}
+            />
             <Button
               variant="primary"
               size="sm"
               className="gap-1.5"
-              onClick={() => setCreateModalOpen(true)}
+              onClick={openCreateModal}
             >
               <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
                 <path d="M12 5v14M5 12h14" />
@@ -127,34 +120,43 @@ export function TrySandboxView() {
               Your Outcomes
             </Button>
             <StatusBadge variant="emerald">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              {markets.length} Live Markets
+              <span className="h-1.5 w-1.5 rounded-full bg-long" />
+              {liveMarkets.length} Live Markets
             </StatusBadge>
           </div>
         }
       />
 
-      {markets.length === 0 ? (
+      {marketsLoading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, idx) => (
             <PmAmmOutcomeCardSkeleton key={idx} />
           ))}
         </div>
+      ) : markets.length === 0 ? (
+        <EmptyState
+          title={filterMode === "live" ? "No live liquid markets" : "No prediction markets yet"}
+          description={
+            filterMode === "live" && allMarkets.length > 0
+              ? "All existing markets are either expired, resolved, or below $1 pool depth."
+              : "Create a permissionless prediction market to start trading YES/NO."
+          }
+          action={
+            <div className="flex items-center gap-2">
+              <Button variant="primary" size="sm" onClick={openCreateModal}>
+                Create Market
+              </Button>
+              {filterMode === "live" && allMarkets.length > 0 && (
+                <Button variant="secondary" size="sm" onClick={() => setFilterMode("all")}>
+                  Show All ({allMarkets.length})
+                </Button>
+              )}
+            </div>
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {markets.slice(0, 12).map((m) => {
-            const addr = m.publicKey.toBase58();
-            return (
-              <OutcomeCard
-                key={addr}
-                market={m}
-                onSelect={() => navigate(`${ROUTES.outcomes}/${addr}`)}
-                onPickOutcome={(outcome) =>
-                  navigate(`${ROUTES.outcomes}/${addr}`, { state: { side: outcome } })
-                }
-              />
-            );
-          })}
+          {marketCards}
         </div>
       )}
 
@@ -188,20 +190,11 @@ export function TrySandboxView() {
       )}
       <CreatePredictionMarketModal
         open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={closeCreateModal}
         connection={connection}
-        pmClient={client}
-        getSigner={async () => {
-          if (tradingKeypair) return tradingKeypair;
-          if (!wallet.publicKey) throw new Error("Connect your Solana wallet first.");
-          const kp = await ensureTradingKeypair(wallet.publicKey.toBase58(), wallet.signMessage);
-          useAppStore.getState().bumpSessionVersion();
-          return kp;
-        }}
-        onCreated={() => {
-          loadMarketsAndPositions();
-        }}
+        getSigner={getSigner}
+        onCreated={handleMarketCreated}
       />
-    </div>
+    </PageContainer>
   );
 }

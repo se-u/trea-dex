@@ -1,7 +1,5 @@
-import React, { useRef } from "react";
+import React from "react";
 import { ThinkingOrb } from "thinking-orbs";
-import { BorderBeam } from "border-beam";
-import { MetalFx, useMetalBend } from "metal-fx";
 import { ArrowUpIcon, SparklesIcon, RefreshIcon, BoltIcon } from "../../ui/Icons";
 import { Select } from "../../ui";
 import { AiCreditBalance, ExecutionMode } from "../../../types";
@@ -39,9 +37,6 @@ export function ChatComposer({
   showClearChat,
   onClearChat,
 }: ChatComposerProps) {
-  const sendMetalRef = useRef<HTMLDivElement>(null);
-  useMetalBend(sendMetalRef);
-
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -50,15 +45,7 @@ export function ChatComposer({
   };
 
   return (
-    <BorderBeam
-      size="md"
-      colorVariant="colorful"
-      strength={0.7}
-      theme="dark"
-      borderRadius={14}
-      className="w-full"
-    >
-      <div className="rounded-[14px] bg-card border border-border p-2.5 space-y-2">
+    <div className="w-full rounded-[14px] bg-card border border-border focus-within:border-mint/50 transition-colors p-2.5 space-y-2">
         <textarea
           className="w-full bg-transparent text-xs text-ink placeholder:text-muted resize-none outline-none leading-relaxed"
           rows={2}
@@ -127,7 +114,7 @@ export function ChatComposer({
                   : creditBalance && creditBalance.credits === 0
                     ? "bg-red/15 border-red/40 text-red"
                     : creditBalance && creditBalance.credits <= 3
-                      ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                      ? "bg-amber/15 border-amber/40 text-amber"
                       : "bg-panel border-border text-muted hover:text-ink"
               }`}
               onClick={onToggleCreditsModal}
@@ -162,33 +149,21 @@ export function ChatComposer({
                 <RefreshIcon size={13} />
               </button>
             )}
-            <MetalFx
-              ref={sendMetalRef}
-              preset="chromatic"
-              variant="circle"
-              theme="dark"
-              innerShadow
-              strength={currentPrompt.trim() || loading ? 0.95 : 0.4}
-              paused={!currentPrompt.trim() && !loading}
-              className="rounded-full"
+            <button
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-mint text-surface hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer"
+              onClick={onSend}
+              disabled={!currentPrompt.trim() || loading}
+              title={currentPrompt.trim() ? "Send to Treasol AI" : "Enter a message"}
+              aria-label="Send message"
             >
-              <button
-                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-mint text-surface hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer"
-                onClick={onSend}
-                disabled={!currentPrompt.trim() || loading}
-                title={currentPrompt.trim() ? "Send to Treasol AI" : "Enter a message"}
-                aria-label="Send message"
-              >
-                {loading ? (
-                  <ThinkingOrb state="working" size={20} theme="dark" color="#e4e4e7" />
-                ) : (
-                  <ArrowUpIcon size={15} />
-                )}
-              </button>
-            </MetalFx>
+              {loading ? (
+                <ThinkingOrb state="working" size={20} theme="dark" color="var(--text-primary)" />
+              ) : (
+                <ArrowUpIcon size={15} />
+              )}
+            </button>
           </div>
         </div>
       </div>
-    </BorderBeam>
   );
 }

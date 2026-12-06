@@ -5,4 +5,4 @@ export { ChatMessageList } from "./ChatMessageList";
 export { CreditsTopUpPopover } from "./CreditsTopUpPopover";
 export { ChatComposer } from "./ChatComposer";
 export { MessageMarkdown, formatMessageContent } from "./MessageMarkdown";
-export { buildPendingApprovals } from "./buildPendingApprovals";
+export { DecisionArtifactCard } from "./DecisionArtifactCard";

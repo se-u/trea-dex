@@ -69,10 +69,10 @@ const ROTATING_ACTIONS = [
 
 const ROTATING_TONE_CLASS: Record<(typeof ROTATING_ACTIONS)[number]["tone"], string> = {
   teal: "text-mint",
-  sky: "text-sky-400",
-  emerald: "text-emerald-400",
-  amber: "text-amber-400",
-  coral: "text-red",
+  sky: "text-mint",
+  emerald: "text-long",
+  amber: "text-amber",
+  coral: "text-short",
 };
 
 export function HeroGateView({ pollarAuth }: HeroGateViewProps) {

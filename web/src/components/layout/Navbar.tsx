@@ -16,9 +16,10 @@ import { DepositModal, type DepositAsset } from "../trade/DepositModal";
 import {
   airdropSol,
   buildOnChainTradingAccount,
-  ensureTradingKeypair,
   fundTradingAccountViaSurfpool,
+  getTradingKeypair,
   isSurfpoolRpc,
+  touchTradingSession,
 } from "../../lib/tradingAccount";
 import { buildDepositVaultTx } from "../../lib/trea-core";
 import { parseSolanaTxError } from "../../lib/solanaErrors";
@@ -76,8 +77,11 @@ export function Navbar({
     const surfpool = isSurfpoolRpc(SOLANA_RPC_URL);
     const clusterParam = "mainnet-beta";
     try {
-      const kp = await ensureTradingKeypair(ownerAddress, signMessage);
-      bumpSessionVersion();
+      const kp = getTradingKeypair(ownerAddress);
+      if (!kp) {
+        throw new Error("Trading session locked. Click 'Establish Connection' first.");
+      }
+      touchTradingSession(ownerAddress);
       let sig = "";
 
       if (surfpool) {
@@ -141,8 +145,11 @@ export function Navbar({
     setDepositStatus(null);
     const clusterParam = "mainnet-beta";
     try {
-      const kp = await ensureTradingKeypair(ownerAddress, signMessage);
-      bumpSessionVersion();
+      const kp = getTradingKeypair(ownerAddress);
+      if (!kp) {
+        throw new Error("Trading session locked. Click 'Establish Connection' first.");
+      }
+      touchTradingSession(ownerAddress);
       const sig = await airdropSol(connection, kp.publicKey.toBase58(), 1);
       const updated = await buildOnChainTradingAccount(connection, ownerAddress);
       setAgentWallet(updated);

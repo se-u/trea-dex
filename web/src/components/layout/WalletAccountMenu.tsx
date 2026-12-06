@@ -14,7 +14,7 @@ import {
   SolanaMark,
   WalletIcon,
 } from "../ui/Icons";
-import { EstablishConnectionModal } from "./EstablishConnectionModal";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import { useAppStore } from "../../store/useAppStore";
 import { SOLANA_RPC_URL } from "../../config";
 
@@ -39,9 +39,9 @@ export function WalletAccountMenu({
   const { setVisible } = useWalletModal();
   const { agentWallet, walletBalance } = useAppStore();
 
+  const { isUnlocked, expiresAt, openEstablishModal, lockSession } = useTradingSessionGate();
+
   const [menuOpen, setMenuOpen] = useState(false);
-  const [establishOpen, setEstablishOpen] = useState(false);
-  const [channelEstablished, setChannelEstablished] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -97,7 +97,7 @@ export function WalletAccountMenu({
     <div className="relative" ref={wrapRef}>
       <ActionButton
         variant="warmGold"
-        className={`h-9 px-3.5 ${menuOpen ? "brightness-110 ring-1 ring-[#c8a986]/50" : ""}`}
+        className={`h-9 px-3.5 ${menuOpen ? "brightness-110 ring-1 ring-gold/50" : ""}`}
         onClick={() => setMenuOpen((prev) => !prev)}
         aria-expanded={menuOpen}
         aria-haspopup="menu"
@@ -132,7 +132,7 @@ export function WalletAccountMenu({
 
       {menuOpen && (
         <div
-          className="absolute right-0 z-50 mt-2 w-[340px] select-none rounded-2xl border border-white/[0.08] bg-[#121212] text-sm text-[#e5e5e5] shadow-2xl"
+          className="absolute right-0 z-50 mt-2 w-[340px] select-none rounded-2xl border border-border bg-panel text-sm text-ink shadow-2xl"
           role="menu"
         >
           {/* Header */}
@@ -161,7 +161,7 @@ export function WalletAccountMenu({
 
           {/* Balance & Action Buttons */}
           <div className="px-4 pt-3.5 pb-4">
-            <p className="text-xs text-[#d4d4d4]">Perpetual Account</p>
+            <p className="text-xs text-muted">Perpetual Account</p>
             <p className="mt-1.5 font-mono text-2xl font-semibold tracking-tight text-white">
               {privacy
                 ? "••••••"
@@ -179,7 +179,7 @@ export function WalletAccountMenu({
                   setMenuOpen(false);
                   onOpenDeposit?.();
                 }}
-                className="cursor-pointer rounded-full border border-[#f5dec2] bg-gradient-to-b from-[#f3dcc0] to-[#dfc19d] py-1.5 text-xs font-semibold text-[#181410] shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] transition hover:brightness-105"
+                className="cursor-pointer rounded-full border border-mint/60 bg-gradient-to-b from-mint to-mint-hover py-1.5 text-xs font-semibold text-surface transition hover:brightness-105"
               >
                 Deposit
               </button>
@@ -189,7 +189,7 @@ export function WalletAccountMenu({
                   setMenuOpen(false);
                   onNavigateWallet?.();
                 }}
-                className="cursor-pointer rounded-full bg-[#242424] py-1.5 text-xs font-medium text-white transition hover:bg-[#2e2e2e]"
+                className="cursor-pointer rounded-full bg-card py-1.5 text-xs font-medium text-ink transition hover:bg-hover"
               >
                 Withdraw
               </button>
@@ -199,7 +199,7 @@ export function WalletAccountMenu({
                   setMenuOpen(false);
                   setVisible(true);
                 }}
-                className="cursor-pointer rounded-full bg-[#242424] py-1.5 text-xs font-medium text-white transition hover:bg-[#2e2e2e]"
+                className="cursor-pointer rounded-full bg-card py-1.5 text-xs font-medium text-ink transition hover:bg-hover"
               >
                 Switch
               </button>
@@ -207,9 +207,9 @@ export function WalletAccountMenu({
 
             {/* Account Privacy Row */}
             <div className="mt-4 flex items-center justify-between pt-1">
-              <div className="flex items-center gap-2.5 text-xs text-[#d4d4d4]">
+              <div className="flex items-center gap-2.5 text-xs text-ink">
                 <svg
-                  className="h-4 w-4 text-[#a3a3a3]"
+                  className="h-4 w-4 text-muted"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -232,27 +232,27 @@ export function WalletAccountMenu({
                   aria-label="Toggle account privacy"
                   className={`relative h-5 w-9 cursor-pointer rounded-full border transition ${
                     privacy
-                      ? "border-[#d8b892] bg-[#d8b892]/20"
-                      : "border-white/20 bg-[#1a1a1a]"
+                      ? "border-gold bg-gold/20"
+                      : "border-border-hover bg-card"
                   }`}
                 >
                   <span
                     className={`absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all ${
                       privacy
-                        ? "left-[18px] bg-[#ebd0ae]"
-                        : "left-0.5 bg-[#5a5a5a]"
+                        ? "left-[18px] bg-gold-ink"
+                        : "left-0.5 bg-muted"
                     }`}
                   />
                 </button>
-                <span className="h-3.5 w-px bg-white/15" />
+                <span className="h-3.5 w-px bg-border" />
                 <button
                   type="button"
                   onClick={() => setPrivacy(false)}
-                  className="inline-flex cursor-pointer items-center gap-1 text-xs text-[#d4d4d4] hover:text-white"
+                  className="inline-flex cursor-pointer items-center gap-1 text-xs text-ink hover:text-white"
                 >
                   <span>Reveal</span>
                   <svg
-                    className="h-3.5 w-3.5 text-[#7a7a7a]"
+                    className="h-3.5 w-3.5 text-muted"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -282,9 +282,9 @@ export function WalletAccountMenu({
                 }}
                 className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs transition hover:bg-white/[0.04]"
               >
-                <div className="flex items-center gap-2.5 text-[#d4d4d4]">
+                <div className="flex items-center gap-2.5 text-ink">
                   <svg
-                    className="h-4 w-4 text-[#a3a3a3]"
+                    className="h-4 w-4 text-muted"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -297,7 +297,7 @@ export function WalletAccountMenu({
                   <span>View on explorer</span>
                 </div>
                 <svg
-                  className="h-3.5 w-3.5 text-[#7a7a7a]"
+                  className="h-3.5 w-3.5 text-muted"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -315,22 +315,28 @@ export function WalletAccountMenu({
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
-                  setEstablishOpen(true);
+                  if (isUnlocked) {
+                    void lockSession();
+                  } else {
+                    openEstablishModal();
+                  }
                 }}
                 className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs transition hover:bg-white/[0.04]"
               >
-                <div className="flex items-center gap-2.5 text-[#d4d4d4]">
-                  <span className="text-[#a3a3a3]">
+                <div className="flex items-center gap-2.5 text-ink">
+                  <span className="text-muted">
                     <ShieldIcon size={15} />
                   </span>
-                  <span>Establish Connection</span>
+                  <span>{isUnlocked ? "Lock Trading Session" : "Establish Connection"}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-medium text-[#e6c79c]">
-                    {channelEstablished ? "Active" : "Set up"}
+                  <span className={`text-xs font-medium ${isUnlocked ? "text-long" : "text-gold-ink"}`}>
+                    {isUnlocked
+                      ? `Unlocked${expiresAt ? ` · ${Math.max(1, Math.ceil((expiresAt - Date.now()) / 3_600_000))}h` : ""}`
+                      : "Locked"}
                   </span>
                   <svg
-                    className="h-3.5 w-3.5 text-[#7a7a7a]"
+                    className="h-3.5 w-3.5 text-muted"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
@@ -352,14 +358,14 @@ export function WalletAccountMenu({
               }}
               className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs transition hover:bg-white/[0.04]"
             >
-              <div className="flex items-center gap-2.5 text-[#d4d4d4]">
-                <span className="text-[#a3a3a3]">
+              <div className="flex items-center gap-2.5 text-ink">
+                <span className="text-muted">
                   <WalletIcon size={15} />
                 </span>
                 <span>Sub-account Management</span>
               </div>
               <svg
-                className="h-3.5 w-3.5 text-[#7a7a7a]"
+                className="h-3.5 w-3.5 text-muted"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -378,7 +384,7 @@ export function WalletAccountMenu({
                   setMenuOpen(false);
                   pollarAuth.logout();
                 }}
-                className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs text-[#ed7088] transition hover:bg-white/[0.04]"
+                className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs text-short transition hover:bg-white/[0.04]"
               >
                 <div className="flex items-center gap-2.5">
                   <LogOutIcon size={15} />
@@ -392,13 +398,14 @@ export function WalletAccountMenu({
               role="menuitem"
               onClick={() => {
                 setMenuOpen(false);
+                void lockSession();
                 if (isNative) {
                   void disconnect();
                 } else if (pollarAuth) {
                   pollarAuth.logout();
                 }
               }}
-              className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs text-[#ed7088] transition hover:bg-white/[0.04]"
+              className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs text-short transition hover:bg-white/[0.04]"
             >
               <div className="flex items-center gap-2.5">
                 <LogOutIcon size={15} />
@@ -408,11 +415,6 @@ export function WalletAccountMenu({
           </div>
         </div>
       )}
-      <EstablishConnectionModal
-        open={establishOpen}
-        onClose={() => setEstablishOpen(false)}
-        onEstablished={() => setChannelEstablished(true)}
-      />
     </div>
   );
 }

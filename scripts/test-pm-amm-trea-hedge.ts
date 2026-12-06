@@ -20,7 +20,7 @@ import {
   deriveMarketRulePda,
   deriveResolverAuthorityPda,
   fetchMarketRulesMap,
-} from "../web/src/lib/strategyPermitClient";
+} from "../web/src/lib/trea-hedge";
 import { buildOpenDriftPerpTx } from "../web/src/lib/velocity-perps";
 
 const RPC_URL = process.env.SURFPOOL_RPC_URL || "http://127.0.0.1:8899";

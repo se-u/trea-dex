@@ -63,8 +63,10 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), reclaimVerifyPlugin()],
   server: {
     proxy: {
+      // Surfpool local (matches RPC_PRESETS[0] in src/config.ts). trea_hedge and
+      // trea_core only exist here, so this must not point at a remote cluster.
       "/api/solana-rpc": {
-        target: "http://40.82.137.134:8899",
+        target: "http://127.0.0.1:8899",
         changeOrigin: true,
         rewrite: () => "/",
       },
@@ -78,5 +80,26 @@ export default defineConfig({
   define: {
     "process.env": {},
     global: "globalThis",
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("react-router")) {
+            return "vendor-react";
+          }
+          if (id.includes("lightweight-charts")) {
+            return "vendor-charts";
+          }
+          if (id.includes("@supabase/")) {
+            return "vendor-supabase";
+          }
+          if (id.includes("@solana/web3.js") || id.includes("@noble/") || id.includes("bn.js")) {
+            return "vendor-solana";
+          }
+        },
+      },
+    },
   },
 });

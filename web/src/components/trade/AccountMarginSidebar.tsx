@@ -13,11 +13,12 @@ import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL 
 import {
   airdropSol,
   buildOnChainTradingAccount,
-  ensureTradingKeypair,
   fundTradingAccountViaSurfpool,
   getTradingKeypair,
   isSurfpoolRpc,
+  touchTradingSession,
 } from "../../lib/tradingAccount";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import { parseSolanaTxError } from "../../lib/solanaErrors";
 import {
   buildDepositVaultTx,
@@ -79,8 +80,11 @@ export function AccountMarginSidebar({
     setAirdropping(true);
     setStatusMsg(null);
     try {
-      const kp = await ensureTradingKeypair(effectiveAddress, signMessage);
-      bumpSessionVersion();
+      const kp = getTradingKeypair(effectiveAddress);
+      if (!kp) {
+        throw new Error("Trading session locked. Click 'Establish Connection' first.");
+      }
+      touchTradingSession(effectiveAddress);
       const sig = await airdropSol(connection, kp.publicKey.toBase58(), 1);
       const updated = await buildOnChainTradingAccount(connection, effectiveAddress);
       setAgentWallet(updated);
@@ -120,8 +124,11 @@ export function AccountMarginSidebar({
     const surfpool = isSurfpoolRpc(SOLANA_RPC_URL);
     const clusterParam = "mainnet-beta";
     try {
-      const kp = await ensureTradingKeypair(ownerKey, signMessage);
-      bumpSessionVersion();
+      const kp = getTradingKeypair(ownerKey);
+      if (!kp) {
+        throw new Error("Trading session locked. Click 'Establish Connection' first.");
+      }
+      touchTradingSession(ownerKey);
       let sig = "";
 
       if (kind === "deposit" && surfpool) {
@@ -210,8 +217,11 @@ export function AccountMarginSidebar({
     setStatusMsg(null);
     const clusterParam = "mainnet-beta";
     try {
-      const kp = getTradingKeypair(effectiveAddress) ?? (await ensureTradingKeypair(effectiveAddress, signMessage));
-      bumpSessionVersion();
+      const kp = getTradingKeypair(effectiveAddress);
+      if (!kp) {
+        throw new Error("Trading session locked. Click 'Establish Connection' first.");
+      }
+      touchTradingSession(effectiveAddress);
 
       if (filledPositions.length === 0) {
         for (const subId of [0, 1]) {
@@ -323,6 +333,8 @@ export function AccountMarginSidebar({
       ? totalNotionalUsd / portfolioValueUsd
       : vaultState?.maxLeverage ?? 0;
 
+  const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
+
   return (
     <div className="flex flex-col gap-3 border border-border bg-panel rounded-xl p-3.5">
       <div className="grid grid-cols-2 gap-2">
@@ -333,16 +345,26 @@ export function AccountMarginSidebar({
         >
           Deposit
         </ActionButton>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={vaultBusy}
-          onClick={() => handleVaultAction("withdraw")}
-        >
-          {vaultBusy ? "Processing..." : "Withdraw"}
-        </Button>
+        {gateState === "disconnected" ? (
+          <Button variant="secondary" size="sm" onClick={openConnectWallet}>
+            Connect
+          </Button>
+        ) : gateState === "locked" ? (
+          <Button variant="secondary" size="sm" onClick={openEstablishModal}>
+            Unlock
+          </Button>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={vaultBusy}
+            onClick={() => handleVaultAction("withdraw")}
+          >
+            {vaultBusy ? "Processing..." : "Withdraw"}
+          </Button>
+        )}
       </div>
-      {publicKey && (
+      {publicKey && gateState === "unlocked" && (
         <Button
           variant="secondary"
           size="sm"
@@ -369,7 +391,7 @@ export function AccountMarginSidebar({
         onAirdropSol={handleAirdropSol}
       />
 
-      {statusMsg && <div className="text-[10.5px] text-[#7d9296]">{statusMsg}</div>}
+      {statusMsg && <div className="text-[10.5px] text-muted">{statusMsg}</div>}
 
       <UnifiedAccountSummary
         ratioPct={ratioPct}
@@ -377,6 +399,8 @@ export function AccountMarginSidebar({
         unrealizedPnlUsd={unrealizedPnlUsd}
         maintenanceMarginUsd={maintenanceMarginUsd}
         leverage={accountLeverage}
+        usdcBalance={agentWallet?.splBalances?.usdc ?? 0}
+        usdtBalance={agentWallet?.splBalances?.usdt ?? 0}
       />
     </div>
   );

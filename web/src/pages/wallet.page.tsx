@@ -14,7 +14,6 @@ import {
   WalletLogsTab,
   WalletPositionsTab,
   WalletSecurityTab,
-  WalletStrategiesTab,
   WalletTransferModal,
   toAtomicBaseUnits,
   type BackendStrategy,
@@ -48,7 +47,7 @@ import {
   TokenBadge,
 } from "../components/ui/Icons";
 
-type WalletBottomTab = "strategies" | "positions" | "activity" | "logs" | "security";
+type WalletBottomTab = "positions" | "activity" | "logs" | "security";
 
 interface AgentWalletViewProps {
   mainWalletAddress: string;
@@ -78,7 +77,7 @@ export function AgentWalletView({
   executionMode,
   onChangeExecutionMode,
   onChainPermit,
-  initialBottomTab = "strategies",
+  initialBottomTab = "positions",
   paperTrades,
   onSaveSecuritySettings,
   onRevokeSecurity,
@@ -1031,14 +1030,6 @@ export function AgentWalletView({
               )}
             </div>
             <div className="flex items-center justify-between py-2.5 text-[12px]">
-              <span className="text-muted">Active Strategies</span>
-              {loadingPortfolio && strategies.length === 0 ? (
-                <span className="h-[13px] w-[42px] animate-pulse rounded bg-border" />
-              ) : (
-                <span className="font-mono text-ink">{activeCronCount} / {strategies.length}</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between py-2.5 text-[12px]">
               <span className="text-muted">Open Positions</span>
               {loadingPortfolio && positions.length === 0 ? (
                 <span className="h-[13px] w-[28px] animate-pulse rounded bg-border" />
@@ -1100,7 +1091,6 @@ export function AgentWalletView({
           value={bottomTab}
           onChange={setBottomTab}
           items={[
-            { value: "strategies", label: `Active Strategies (${strategies.length})` },
             { value: "positions", label: `Positions (${positions.length})` },
             { value: "activity", label: `Activity (${activityTrades.length})` },
             { value: "logs", label: `Cron Logs (${cronLogs.length})` },
@@ -1118,17 +1108,6 @@ export function AgentWalletView({
         />
 
         <div className="p-0">
-          {bottomTab === "strategies" && (
-            <WalletStrategiesTab
-              loading={loadingPortfolio}
-              strategies={strategies}
-              nowMs={nowMs}
-              busyId={busyId}
-              onToggleCron={handleToggleCron}
-              onTickCron={handleTickCron}
-            />
-          )}
-
           {bottomTab === "positions" && (
             <WalletPositionsTab
               loading={loadingPortfolio}

@@ -40,4 +40,26 @@ pub enum ResolverError {
     InvalidSourceUrl,
     #[msg("Invalid or empty zkTLS Reclaim proof payload")]
     InvalidZkTlsProof,
+    #[msg("Vault is currently paused")]
+    VaultPaused,
+    #[msg("Invalid vault configuration parameter")]
+    InvalidVaultConfig,
+    #[msg("Vault deposit or withdrawal amount must be greater than zero")]
+    InvalidVaultAmount,
+    #[msg("Unauthorized vault admin or keeper")]
+    UnauthorizedVaultSigner,
+    #[msg("Insufficient idle USDC liquidity in vault")]
+    InsufficientVaultIdleLiquidity,
+    #[msg("Withdrawal cooldown active after recent deposit")]
+    WithdrawCooldownActive,
+    #[msg("Allocation exceeds per-market cap")]
+    AllocationCapExceeded,
+    #[msg("Allocation violates minimum idle buffer")]
+    IdleBufferViolation,
+    #[msg("Market is too close to expiry for vault allocation")]
+    MarketTooCloseToExpiry,
+    #[msg("Per-market allocation cooldown active")]
+    AllocationCooldownActive,
+    #[msg("Invalid SPL token account or mint")]
+    InvalidTokenAccount,
 }

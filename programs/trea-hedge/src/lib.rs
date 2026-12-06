@@ -141,4 +141,61 @@ pub mod trea_hedge {
     pub fn close_hedge_policy(ctx: Context<CloseHedgePolicy>) -> Result<()> {
         instructions::close_hedge_policy(ctx)
     }
+
+    pub fn initialize_lp_vault(
+        ctx: Context<InitializeLpVault>,
+        max_allocation_per_market_bps: u16,
+        min_idle_buffer_bps: u16,
+        min_seconds_to_expiry: i64,
+        alloc_cooldown_secs: i64,
+    ) -> Result<()> {
+        instructions::initialize_lp_vault(
+            ctx,
+            max_allocation_per_market_bps,
+            min_idle_buffer_bps,
+            min_seconds_to_expiry,
+            alloc_cooldown_secs,
+        )
+    }
+
+    pub fn update_lp_vault_config(
+        ctx: Context<UpdateLpVaultConfig>,
+        new_keeper: Option<Pubkey>,
+        max_allocation_per_market_bps: Option<u16>,
+        min_idle_buffer_bps: Option<u16>,
+        min_seconds_to_expiry: Option<i64>,
+        alloc_cooldown_secs: Option<i64>,
+        paused: Option<bool>,
+    ) -> Result<()> {
+        instructions::update_lp_vault_config(
+            ctx,
+            new_keeper,
+            max_allocation_per_market_bps,
+            min_idle_buffer_bps,
+            min_seconds_to_expiry,
+            alloc_cooldown_secs,
+            paused,
+        )
+    }
+
+    pub fn deposit_vault(ctx: Context<DepositVault>, amount_usdc: u64) -> Result<()> {
+        instructions::deposit_vault(ctx, amount_usdc)
+    }
+
+    pub fn withdraw_vault(ctx: Context<WithdrawVault>, shares_to_burn: u128) -> Result<()> {
+        instructions::withdraw_vault(ctx, shares_to_burn)
+    }
+
+    pub fn allocate_to_market(ctx: Context<AllocateToMarket>, amount_usdc: u64) -> Result<()> {
+        instructions::allocate_to_market(ctx, amount_usdc)
+    }
+
+    pub fn deallocate_from_market(
+        ctx: Context<DeallocateFromMarket>,
+        shares_to_burn: u128,
+        redeem_amount: u64,
+        is_claim_winnings: bool,
+    ) -> Result<()> {
+        instructions::deallocate_from_market(ctx, shares_to_burn, redeem_amount, is_claim_winnings)
+    }
 }

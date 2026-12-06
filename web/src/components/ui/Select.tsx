@@ -233,7 +233,7 @@ export function Select<T extends string | number = string>({
               right: pos?.right,
               minWidth: pos?.minWidth,
             }}
-            className={`z-[200] max-h-60 overflow-y-auto rounded-xl border border-border bg-panel p-1 shadow-[0_14px_36px_rgba(0,0,0,0.45)] backdrop-blur-md ${menuClassName}`.trim()}
+            className={`z-[200] max-h-60 overflow-y-auto rounded-xl border border-border bg-panel p-1 shadow-[0_14px_36px_rgba(0,0,0,0.45)] ${menuClassName}`.trim()}
           >
             {options.map((opt, idx) => {
               const isSelected = opt.value === value;

@@ -4,7 +4,6 @@ export { WalletActivityTab } from "./WalletActivityTab";
 export { WalletLogsTab } from "./WalletLogsTab";
 export { WalletPositionsTab } from "./WalletPositionsTab";
 export { WalletSecurityTab } from "./WalletSecurityTab";
-export { WalletStrategiesTab } from "./WalletStrategiesTab";
 export {
   WalletTransferModal,
   type WalletTransferAsset,

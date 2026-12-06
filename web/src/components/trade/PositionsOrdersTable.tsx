@@ -75,12 +75,12 @@ export function PositionsOrdersTable({
       />
 
       {!walletConnected ? (
-        <div className="flex min-h-[220px] flex-col items-center justify-center py-8 text-[#d4d4d4]">
+        <div className="flex min-h-[220px] flex-col items-center justify-center py-8 text-ink">
           <div className="relative flex items-center justify-center">
             <div className="absolute h-28 w-28 rounded-full bg-white/[0.03] blur-xl" />
-            <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl border border-white/[0.06] bg-[#161616] shadow-inner">
+            <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl border border-border bg-card shadow-inner">
               <svg
-                className="h-10 w-10 text-[#2e2e2e]"
+                className="h-10 w-10 text-muted/40"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -95,7 +95,7 @@ export function PositionsOrdersTable({
             </div>
             <div className="absolute -bottom-2 -right-2 flex h-11 w-11 items-center justify-center rounded-full bg-panel">
               <svg
-                className="h-9 w-9 text-[#c2a887]"
+                className="h-9 w-9 text-gold"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -109,7 +109,7 @@ export function PositionsOrdersTable({
               </svg>
             </div>
           </div>
-          <p className="mt-6 text-lg font-normal tracking-tight text-[#d4d4d4]">
+          <p className="mt-6 text-lg font-normal tracking-tight text-ink">
             Please connect a wallet first
           </p>
         </div>
@@ -228,19 +228,19 @@ export function PositionsOrdersTable({
                 <div className="flex items-center gap-2 font-sans">
                   <span
                     className={`inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold ${
-                      isLong ? "bg-[#26a69a]/20 text-[#26a69a]" : "bg-[#ef5350]/20 text-[#ef5350]"
+                      isLong ? "bg-long/20 text-long" : "bg-short/20 text-short"
                     }`}
                   >
                     {isLong ? "B" : "S"}
                   </span>
                   <span className="font-semibold text-white">{item.asset}USDT</span>
-                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[#a3a3a3]">
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted">
                     {item.marginMode ?? "Cross"} {leverage}x
                   </span>
                 </div>
               ),
               size: (
-                <span className={isLong ? "text-[#26a69a]" : "text-[#ef5350]"}>
+                <span className={isLong ? "text-long" : "text-short"}>
                   {isLong ? "" : "-"}
                   {item.sizeUnits.toFixed(4)} {item.asset}
                 </span>
@@ -250,7 +250,7 @@ export function PositionsOrdersTable({
               margin: `$${marginUsd.toFixed(2)}`,
               liqPrice: liqPrice > 0 ? `$${liqPrice.toFixed(2)}` : "--",
               unrealizedPnl: (
-                <span className={pnlPos ? "text-[#26a69a]" : "text-[#ef5350]"}>
+                <span className={pnlPos ? "text-long" : "text-short"}>
                   {pnlPos ? "+" : "-"}${Math.abs(pnlUsd).toFixed(2)} ({pnlPos ? "+" : ""}
                   {roePct.toFixed(2)}%)
                 </span>
@@ -283,18 +283,18 @@ export function PositionsOrdersTable({
               item.entryNotionalUsd ??
               (entryPriceUsd ? entryPriceUsd * item.sizeUnits : 0);
             return {
-              time: <span className="text-[#8a8a8a]">Active</span>,
+              time: <span className="text-muted">Active</span>,
               type: <span className="text-white">{entryPriceUsd ? "Limit" : "Market"}</span>,
               symbol: (
                 <div className="flex items-center gap-1.5 font-sans">
                   <span className="font-semibold text-white">{item.asset}USDT</span>
-                  <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-[#a3a3a3]">
+                  <span className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-muted">
                     {item.marginMode ?? "Cross"}
                   </span>
                 </div>
               ),
               side: (
-                <span className={isLong ? "text-[#26a69a]" : "text-[#ef5350]"}>
+                <span className={isLong ? "text-long" : "text-short"}>
                   {isLong ? "Buy/Long" : "Sell/Short"}
                 </span>
               ),
@@ -304,7 +304,7 @@ export function PositionsOrdersTable({
               triggerPrice: entryPriceUsd
                 ? `Mark ${isLong ? "<=" : ">="} $${entryPriceUsd.toFixed(2)}`
                 : "--",
-              reduceOnly: <span className="text-[#8a8a8a]">No</span>,
+              reduceOnly: <span className="text-muted">No</span>,
               action: (
                 <div className="inline-flex items-center gap-1.5">
                   {onFillItem && (
@@ -312,7 +312,7 @@ export function PositionsOrdersTable({
                       type="button"
                       disabled={closingKey === key || fillingKey === key}
                       onClick={() => onFillItem(item, key)}
-                      className="cursor-pointer rounded-md bg-[#26a69a]/20 px-2.5 py-1 text-[11px] font-semibold text-[#26a69a] transition hover:bg-[#26a69a]/30 disabled:opacity-50"
+                      className="cursor-pointer rounded-md bg-long/20 px-2.5 py-1 text-[11px] font-semibold text-long transition hover:bg-long/30 disabled:opacity-50"
                     >
                       {fillingKey === key ? "Filling..." : "Fill"}
                     </button>
@@ -341,11 +341,11 @@ export function PositionsOrdersTable({
             const txSig = (h as OrderHistoryItem & { txSignature?: string }).txSignature;
             const cluster = "";
             return {
-              time: <span className="text-[#8a8a8a]">{h.timestamp}</span>,
+              time: <span className="text-muted">{h.timestamp}</span>,
               type: <span className="text-white">{h.orderType}</span>,
               symbol: <span className="font-sans font-semibold text-white">{h.asset}USDT</span>,
               side: (
-                <span className={isLong ? "text-[#26a69a]" : "text-[#ef5350]"}>
+                <span className={isLong ? "text-long" : "text-short"}>
                   {isLong ? "Buy/Long" : "Sell/Short"}
                 </span>
               ),
@@ -353,7 +353,7 @@ export function PositionsOrdersTable({
                 h.limitPrice !== null ? `$${h.limitPrice.toFixed(2)}` : "Market"
               }`,
               filledTotalAmount: `${h.filledAmount.toFixed(4)} / ${h.totalAmount.toFixed(4)}`,
-              reduceOnly: <span className="text-[#8a8a8a]">{h.reduceOnly ? "Yes" : "No"}</span>,
+              reduceOnly: <span className="text-muted">{h.reduceOnly ? "Yes" : "No"}</span>,
               statusOrderId: (
                 <span className="rounded bg-white/10 px-2 py-0.5 text-[10.5px] text-white">
                   {h.status}
@@ -364,12 +364,12 @@ export function PositionsOrdersTable({
                   href={`https://explorer.solana.com/tx/${txSig}${cluster}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[#e6c79c] underline decoration-dashed underline-offset-2 hover:brightness-110"
+                  className="text-gold-ink underline decoration-dashed underline-offset-2 hover:brightness-110"
                 >
                   {txSig.slice(0, 6)}...
                 </a>
               ) : (
-                <span className="text-[#555]">--</span>
+                <span className="text-muted">--</span>
               ),
             };
           })}
@@ -393,10 +393,10 @@ export function PositionsOrdersTable({
               size: (
                 <div className="flex items-center gap-3">
                   {item.yesBalance > 0.001 && (
-                    <span className="text-[#26a69a]">YES {item.yesBalance.toFixed(2)}</span>
+                    <span className="text-long">YES {item.yesBalance.toFixed(2)}</span>
                   )}
                   {item.noBalance > 0.001 && (
-                    <span className="text-[#ef5350]">NO {item.noBalance.toFixed(2)}</span>
+                    <span className="text-short">NO {item.noBalance.toFixed(2)}</span>
                   )}
                 </div>
               ),
@@ -404,8 +404,8 @@ export function PositionsOrdersTable({
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                     item.resolved
-                      ? "bg-[#26a69a]/15 text-[#26a69a]"
-                      : "bg-white/10 text-[#d4d4d4]"
+                      ? "bg-long/15 text-long"
+                      : "bg-white/10 text-ink"
                   }`}
                 >
                   {item.resolved ? "RESOLVED" : "OPEN"}
@@ -415,7 +415,7 @@ export function PositionsOrdersTable({
                 <button
                   type="button"
                   onClick={() => onOpenOutcome(addr)}
-                  className="cursor-pointer rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-medium text-[#e6c79c] transition hover:bg-white/20"
+                  className="cursor-pointer rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-medium text-gold-ink transition hover:bg-white/20"
                 >
                   Open Outcome →
                 </button>

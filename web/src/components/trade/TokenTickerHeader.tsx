@@ -41,6 +41,11 @@ function formatFundingCountdown(nowMs: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+function FundingCountdown() {
+  const nowMs = useNowMs(true);
+  return <span className="text-white">{formatFundingCountdown(nowMs)}</span>;
+}
+
 export function TokenTickerHeader({
   displaySymbol,
   badgeSymbol,
@@ -56,7 +61,6 @@ export function TokenTickerHeader({
   outcomeOptions = [],
 }: TokenTickerHeaderProps) {
   const [selectorOpen, setSelectorOpen] = useState(false);
-  const nowMs = useNowMs(true);
 
   const changePoint =
     markPrice != null &&
@@ -109,7 +113,7 @@ export function TokenTickerHeader({
                 <span className="text-sm font-semibold text-white">
                   {displaySymbol}
                 </span>
-                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[#a3a3a3]">
+                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted">
                   {equityAsset ? "24/7 Hedge" : `${leverage}x`}
                 </span>
               </div>
@@ -140,41 +144,41 @@ export function TokenTickerHeader({
         className="flex min-w-0 flex-1 flex-nowrap items-center gap-6 overflow-x-auto whitespace-nowrap text-[11px] [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
       >
         <div>
-          <span className="border-b border-dashed border-[#555] text-[#7a7a7a]">Mark</span>
+          <span className="border-b border-dashed border-border-hover text-muted">Mark</span>
           <p className="mt-0.5 font-mono text-[12px] font-medium text-white">
             {formatPrice(markPrice)}
           </p>
         </div>
         <div>
-          <span className="border-b border-dashed border-[#555] text-[#7a7a7a]">Index</span>
+          <span className="border-b border-dashed border-border-hover text-muted">Index</span>
           <p className="mt-0.5 font-mono text-[12px] font-medium text-white">
             {formatPrice(oraclePrice)}
           </p>
         </div>
         <div>
-          <span className="border-b border-dashed border-[#555] text-[#7a7a7a]">24h Change</span>
+          <span className="border-b border-dashed border-border-hover text-muted">24h Change</span>
           <p className={`mt-0.5 font-mono text-[12px] font-medium ${changeColor}`}>
             {changeDisplay}
           </p>
         </div>
         <div>
-          <span className="border-b border-dashed border-[#555] text-[#7a7a7a]">24h Volume (USDT)</span>
+          <span className="border-b border-dashed border-border-hover text-muted">24h Volume (USDT)</span>
           <p className="mt-0.5 font-mono text-[12px] font-medium text-white">
             {formatUsdTotal(volume24hUsd)}
           </p>
         </div>
         <div>
-          <span className="border-b border-dashed border-[#555] text-[#7a7a7a]">Open Interest (USDT)</span>
+          <span className="border-b border-dashed border-border-hover text-muted">Open Interest (USDT)</span>
           <p className="mt-0.5 font-mono text-[12px] font-medium text-white">
             {formatUsdTotal(openInterestUsd)}
           </p>
         </div>
         <div>
-          <span className="border-b border-dashed border-[#555] text-[#7a7a7a]">Funding(1h)/Countdown</span>
+          <span className="border-b border-dashed border-border-hover text-muted">Funding(1h)/Countdown</span>
           <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[12px] font-medium">
             <span className={fundingColor}>{fundingDisplay}</span>
-            <span className="text-[#7a7a7a]">/</span>
-            <span className="text-white">{formatFundingCountdown(nowMs)}</span>
+            <span className="text-muted">/</span>
+            <FundingCountdown />
           </div>
         </div>
       </div>

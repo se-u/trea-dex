@@ -1,6 +1,4 @@
 import { RefObject, useRef, useState } from "react";
-import { ChevronRightIcon } from "../ui/Icons";
-import { FloatingApprovalDock, FloatingApprovalItem } from "./FloatingApprovalDock";
 import {
   SidebarHeader,
   ChatHistoryDrawer,
@@ -8,7 +6,6 @@ import {
   ChatMessageList,
   CreditsTopUpPopover,
   ChatComposer,
-  buildPendingApprovals,
 } from "./left-sidebar";
 import {
   AiCreditBalance,
@@ -48,7 +45,6 @@ export interface LeftSidebarProps {
   onCancelAction?: (messageId: string, actionId: string) => void;
   executionMode?: ExecutionMode;
   onChangeExecutionMode?: (mode: ExecutionMode) => void;
-  extraApprovals?: FloatingApprovalItem[];
   selectedModel?: string;
   onSelectModel?: (model: string) => void;
   creditBalance?: AiCreditBalance | null;
@@ -90,7 +86,6 @@ function LeftSidebarBase({
   onCancelAction,
   executionMode = "ask",
   onChangeExecutionMode,
-  extraApprovals = [],
   selectedModel = "gpt-oss-120b",
   onSelectModel,
   creditBalance = null,
@@ -123,17 +118,6 @@ function LeftSidebarBase({
   };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
-
-  const pendingApprovals = buildPendingApprovals({
-    messages,
-    extraApprovals,
-    onApproveAction,
-    onCancelAction,
-    onConfirmStrategy,
-    onCancelStrategy,
-    onOpenStrategyDrawer,
-  });
-
 
   if (leftSidebarPanelRef.current?.isCollapsed()) {
     return (
@@ -193,8 +177,6 @@ function LeftSidebarBase({
           canUseMainWallet={canUseMainWallet}
           onPurchaseCredits={onPurchaseCredits}
         />
-
-        <FloatingApprovalDock items={pendingApprovals} globalBusy={loading} />
 
         <ChatComposer
           currentPrompt={currentPrompt}

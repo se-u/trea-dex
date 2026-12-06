@@ -36,7 +36,9 @@ export function RpcStatusBar() {
     }
 
     checkRpc();
-    const timer = window.setInterval(checkRpc, 15000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") checkRpc();
+    }, 30000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -51,10 +53,10 @@ export function RpcStatusBar() {
 
   const dotClass =
     health === "online"
-      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+      ? "bg-long shadow-[0_0_8px_rgba(80,210,193,0.7)]"
       : health === "offline"
-      ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]"
-      : "bg-amber-400 animate-pulse";
+      ? "bg-short shadow-[0_0_8px_rgba(237,112,136,0.7)]"
+      : "bg-amber animate-pulse";
 
   const statusLabel =
     health === "online"
@@ -65,13 +67,13 @@ export function RpcStatusBar() {
       ? "Offline"
       : "Checking...";
   return (
-    <div className="relative z-20 flex w-full items-center justify-between border-t border-white/15 bg-panel shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
-      <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-slate-200 backdrop-blur-md">
+    <div className="relative z-20 flex w-full items-center justify-between border-t border-border bg-panel shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
+      <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-ink backdrop-blur-md">
       <span className="flex items-center gap-1.5">
         <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-        <span className="font-medium text-slate-300">{statusLabel}</span>
+        <span className="font-medium text-muted">{statusLabel}</span>
       </span>
-      <span className="h-3 w-px bg-white/15" />
+      <span className="h-3 w-px bg-border" />
       <Select
         aria-label="Active Solana RPC"
         value={active.id}
@@ -81,7 +83,7 @@ export function RpcStatusBar() {
         align="right"
         menuMinWidth={160}
         options={RPC_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
-        className="px-1.5 py-0.5 font-medium text-emerald-300"
+        className="px-1.5 py-0.5 font-medium text-mint"
       />
       </div>
     </div>

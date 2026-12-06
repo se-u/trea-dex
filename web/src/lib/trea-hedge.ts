@@ -1,11 +1,19 @@
 import {
+  AddressLookupTableAccount,
   Connection,
+  Ed25519Program,
   PublicKey,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
   SYSVAR_RENT_PUBKEY,
   SystemProgram,
   Transaction,
   TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
 } from "@solana/web3.js";
+import type { PmAmmClient } from "@pm-amm/sdk";
+import { buildPmAmmSwapPreIxs } from "./pmAmmExec";
+import { fetchOnChainClockSeconds, isMarketTradeable, minOutput, quoteSwap } from "./predictive";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import {
   PM_AMM_PROGRAM_ID,
@@ -76,6 +84,8 @@ export interface MarketRuleInfo {
   eventYesOnMatch?: boolean;
   expiry: number;
   resolved: boolean;
+  winningYes?: boolean;
+  resolvedAt?: number;
 }
 
 export async function fetchMarketRulesMap(connection: Connection): Promise<Map<string, MarketRuleInfo>> {
@@ -99,6 +109,8 @@ export async function fetchMarketRulesMap(connection: Connection): Promise<Map<s
     const targetPriceUsd = targetRaw > 0 ? targetRaw / Math.pow(10, Math.abs(targetExp)) : 0;
     const expiry = Number(data.readBigInt64LE(118));
     const resolved = data[126] === 1;
+    const winningYes = data[127] === 1;
+    const resolvedAt = Number(data.readBigInt64LE(136));
     const ruleKind = (data.length >= 148 ? data[146] : 0) as 0 | 1 | 2;
     const isGreaterOrEqual = data.length >= 148 ? data[147] === 1 : true;
     const velocityOracle = data.length >= 180 ? new PublicKey(data.subarray(148, 180)).toBase58() : undefined;
@@ -127,9 +139,71 @@ export async function fetchMarketRulesMap(connection: Connection): Promise<Map<s
       eventYesOnMatch,
       expiry,
       resolved,
+      winningYes,
+      resolvedAt,
     });
   }
   return map;
+}
+
+export interface HedgePolicyInfo {
+  pubkey: string;
+  user: string;
+  marketRule: string;
+  pmMarket: string;
+  perpUser: string;
+  perpMarketIndex: number;
+  isLong: boolean;
+  hedgeIsYes: boolean;
+  entryPriceUsd: number;
+  liquidationPriceUsd: number;
+  hedgeStakeUsdc: number;
+  createdAt: number;
+}
+
+export async function fetchAllHedgePolicies(connection: Connection): Promise<HedgePolicyInfo[]> {
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const discHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("account:HedgePolicy"));
+  const discB64 = Buffer.from(new Uint8Array(discHash).slice(0, 8)).toString("base64");
+
+  const accounts = await connection
+    .getProgramAccounts(resolverProgramId, {
+      filters: [{ memcmp: { offset: 0, bytes: discB64, encoding: "base64" } }],
+    })
+    .catch(() => []);
+
+  const policies: HedgePolicyInfo[] = [];
+  for (const { pubkey, account } of accounts) {
+    const data = Buffer.from(account.data);
+    if (data.length < 173) continue;
+    const user = new PublicKey(data.subarray(8, 40)).toBase58();
+    const marketRule = new PublicKey(data.subarray(40, 72)).toBase58();
+    const pmMarket = new PublicKey(data.subarray(72, 104)).toBase58();
+    const perpUser = new PublicKey(data.subarray(104, 136)).toBase58();
+    const perpMarketIndex = data.readUInt16LE(136);
+    const isLong = data[138] === 1;
+    const hedgeIsYes = data[139] === 1;
+    const entryPriceUsd = Number(data.readBigInt64LE(140)) / 1e6;
+    const liquidationPriceUsd = Number(data.readBigInt64LE(148)) / 1e6;
+    const hedgeStakeUsdc = Number(data.readBigUInt64LE(156)) / 1e6;
+    const createdAt = Number(data.readBigInt64LE(164));
+
+    policies.push({
+      pubkey: pubkey.toBase58(),
+      user,
+      marketRule,
+      pmMarket,
+      perpUser,
+      perpMarketIndex,
+      isLong,
+      hedgeIsYes,
+      entryPriceUsd,
+      liquidationPriceUsd,
+      hedgeStakeUsdc,
+      createdAt,
+    });
+  }
+  return policies;
 }
 
 const VELOCITY_ASSET_CODE: Record<VelocityRuleAsset, number> = { SOL: 0, BTC: 1, ETH: 2 };
@@ -292,6 +366,7 @@ export async function buildResolveWithZkTlsTx(params: {
   proofSignature: Uint8Array;
   proofPayload: Uint8Array;
   conditionMatched: boolean;
+  witnessPublicKey?: PublicKey;
   reclaimVerifier?: PublicKey;
 }): Promise<{ tx: Transaction; marketRulePda: PublicKey }> {
   if (params.claimInfoHash.length !== 32) {
@@ -309,6 +384,13 @@ export async function buildResolveWithZkTlsTx(params: {
   const marketRulePda = deriveMarketRulePda(params.pmMarket);
   const resolverAuthorityPda = deriveResolverAuthorityPda(params.pmMarket);
   const reclaimVerifier = params.reclaimVerifier ?? deriveReclaimVerifierPda();
+  const witnessPubkey = params.witnessPublicKey ?? params.payer;
+
+  const ed25519Ix = Ed25519Program.createInstructionWithPublicKey({
+    publicKey: witnessPubkey.toBytes(),
+    message: params.claimInfoHash,
+    signature: params.proofSignature,
+  });
 
   const disc = await anchorDiscriminator("resolve_with_zktls");
   const payloadLen = params.proofPayload.length;
@@ -329,11 +411,12 @@ export async function buildResolveWithZkTlsTx(params: {
       { pubkey: params.pmMarket, isSigner: false, isWritable: true },
       { pubkey: reclaimVerifier, isSigner: false, isWritable: false },
       { pubkey: pmProgramId, isSigner: false, isWritable: false },
+      { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY, isSigner: false, isWritable: false },
     ],
     data,
   });
 
-  const tx = new Transaction().add(ix);
+  const tx = new Transaction().add(ed25519Ix, ix);
   tx.feePayer = params.payer;
   tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
   return { tx, marketRulePda };
@@ -422,4 +505,149 @@ export async function buildRegisterHedgePolicyTx(params: {
   tx.feePayer = params.user;
   tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
   return { tx, hedgePolicyPda };
+}
+
+const SOLANA_MAX_PACKET_BYTES = 1232;
+
+export type AtomicPerpHedgeResult =
+  | {
+      atomicReady: true;
+      tx: VersionedTransaction;
+      serializedBytes: number;
+      policyRegistered: boolean;
+      usedAlt: boolean;
+    }
+  | {
+      atomicReady: false;
+      reason: "exceeds_1232_bytes" | "build_failed";
+      serializedBytes: number;
+      policyRegistered: boolean;
+    };
+
+/**
+ * Combines Velocity Perps order instructions, `pm_amm::swap` raw instruction, and
+ * optional `trea_hedge::register_hedge_policy` into one atomic `VersionedTransaction`.
+ * Falls back cleanly if the compiled packet exceeds Solana's 1232-byte limit.
+ */
+export async function buildAtomicPerpHedgeTx(params: {
+  connection: Connection;
+  payer: PublicKey;
+  perpTx: Transaction | VersionedTransaction;
+  pmClient: PmAmmClient;
+  pmMarket: PublicKey;
+  direction: "usdcToYes" | "usdcToNo";
+  amountInRaw: number;
+  minOutputRaw: number;
+  registerPolicyParams?: {
+    perpMarketIndex: number;
+    isLong: boolean;
+    hedgeIsYes: boolean;
+    entryPriceUsd: number;
+    liquidationPriceUsd: number;
+  };
+  addressLookupTables?: AddressLookupTableAccount[];
+}): Promise<AtomicPerpHedgeResult> {
+  if ("version" in params.perpTx) {
+    return {
+      atomicReady: false,
+      reason: "build_failed",
+      serializedBytes: 0,
+      policyRegistered: false,
+    };
+  }
+
+  const [marketAccount, onChainNow] = await Promise.all([
+    params.pmClient.fetchMarket(params.pmMarket),
+    fetchOnChainClockSeconds(params.connection),
+  ]);
+  if (!marketAccount || !isMarketTradeable(marketAccount, onChainNow)) {
+    return {
+      atomicReady: false,
+      reason: "build_failed",
+      serializedBytes: 0,
+      policyRegistered: false,
+    };
+  }
+  let safeMinOutput = params.minOutputRaw;
+  try {
+    const freshQuote = quoteSwap(marketAccount, params.direction, params.amountInRaw, onChainNow);
+    safeMinOutput = Math.max(1, minOutput(freshQuote, 500));
+  } catch {
+    return {
+      atomicReady: false,
+      reason: "build_failed",
+      serializedBytes: 0,
+      policyRegistered: false,
+    };
+  }
+
+  const preSwapIxs = await buildPmAmmSwapPreIxs(
+    params.connection,
+    params.payer,
+    params.pmMarket,
+    marketAccount
+  );
+
+  const swapIx = await params.pmClient.ix.swap({
+    signer: params.payer,
+    market: params.pmMarket,
+    direction: params.direction,
+    amountIn: params.amountInRaw,
+    minOutput: safeMinOutput,
+    creatorAuthority: marketAccount.authority,
+    collateralMint: marketAccount.collateralMint,
+  });
+
+  let policyInstructions: TransactionInstruction[] = [];
+  let policyRegistered = false;
+  if (params.registerPolicyParams) {
+    const policyBuilt = await buildRegisterHedgePolicyTx({
+      connection: params.connection,
+      user: params.payer,
+      pmMarket: params.pmMarket,
+      perpMarketIndex: params.registerPolicyParams.perpMarketIndex,
+      isLong: params.registerPolicyParams.isLong,
+      hedgeIsYes: params.registerPolicyParams.hedgeIsYes,
+      entryPriceUsd: params.registerPolicyParams.entryPriceUsd,
+      liquidationPriceUsd: params.registerPolicyParams.liquidationPriceUsd,
+      hedgeStakeRaw: BigInt(params.amountInRaw),
+    }).catch(() => null);
+    if (policyBuilt) {
+      policyInstructions = policyBuilt.tx.instructions;
+      policyRegistered = true;
+    }
+  }
+
+  const allInstructions = [
+    ...params.perpTx.instructions,
+    ...preSwapIxs,
+    swapIx,
+    ...policyInstructions,
+  ];
+  const { blockhash } = await params.connection.getLatestBlockhash("confirmed");
+  const alts = params.addressLookupTables ?? [];
+  const messageV0 = new TransactionMessage({
+    payerKey: params.payer,
+    recentBlockhash: blockhash,
+    instructions: allInstructions,
+  }).compileToV0Message(alts);
+
+  const vTx = new VersionedTransaction(messageV0);
+  const serializedBytes = vTx.serialize().length;
+  if (serializedBytes > SOLANA_MAX_PACKET_BYTES) {
+    return {
+      atomicReady: false,
+      reason: "exceeds_1232_bytes",
+      serializedBytes,
+      policyRegistered: false,
+    };
+  }
+
+  return {
+    atomicReady: true,
+    tx: vTx,
+    serializedBytes,
+    policyRegistered,
+    usedAlt: alts.length > 0,
+  };
 }

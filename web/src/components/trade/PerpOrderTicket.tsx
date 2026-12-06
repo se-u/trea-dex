@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import {
   AccountTypeDialog,
   LeverageDialog,
@@ -92,8 +93,8 @@ function WarmCheckbox({
         onChange={(e) => onChange(e.target.checked)}
         className="peer sr-only"
       />
-      <span className="flex h-4 w-4 items-center justify-center rounded-[5px] border-2 border-[#4a4a4a] bg-transparent transition-all duration-150 peer-checked:border-[#f0d3ad] [&>span]:scale-0 [&>span]:opacity-0 peer-checked:[&>span]:scale-100 peer-checked:[&>span]:opacity-100">
-        <span className="h-2 w-2 rounded-[2.5px] bg-[#f0d3ad] transition-all duration-150" />
+      <span className="flex h-4 w-4 items-center justify-center rounded-[5px] border-2 border-border-hover bg-transparent transition-all duration-150 peer-checked:border-gold-ink [&>span]:scale-0 [&>span]:opacity-0 peer-checked:[&>span]:scale-100 peer-checked:[&>span]:opacity-100">
+        <span className="h-2 w-2 rounded-[2.5px] bg-gold-ink transition-all duration-150" />
       </span>
       <span>{label}</span>
     </label>
@@ -135,6 +136,7 @@ export function PerpOrderTicket({
   onSubmit,
 }: PerpOrderTicketProps) {
   const { walletBalance, agentWallet } = useAppStore();
+  const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
   const baseAsset = displaySymbol.split("-")[0] || "SOL";
 
   const [marginMode, setMarginMode] = useState<MarginMode>("Cross");
@@ -248,8 +250,10 @@ export function PerpOrderTicket({
     }
   };
 
-  const availableUsdc =
-    (agentWallet?.splBalances?.usdc ?? walletBalance?.usdc ?? 0) + freeVelocityUsdt;
+  const usdcBal = agentWallet?.splBalances?.usdc ?? walletBalance?.usdc ?? 0;
+  const usdtBal = agentWallet?.splBalances?.usdt ?? walletBalance?.usdt ?? 0;
+  const availableUsdc = usdcBal + usdtBal + freeVelocityUsdt;
+  const singleStable = (usdcBal > 0) !== (usdtBal > 0);
   const maxMarginUsd = availableUsdc;
   const exceedsBalance = !equityAsset && collateralUsdc > maxMarginUsd;
   const isProSelected = PRO_ORDER_TYPES.includes(orderKind as (typeof PRO_ORDER_TYPES)[number]);
@@ -260,21 +264,21 @@ export function PerpOrderTicket({
         <button
           type="button"
           onClick={() => setMarginModalOpen(true)}
-          className="cursor-pointer rounded-md bg-[#1c282b] px-2 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:bg-[#243438]"
+          className="cursor-pointer rounded-md bg-card px-2 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:bg-hover"
         >
           {marginMode}
         </button>
         <button
           type="button"
           onClick={() => setLeverageModalOpen(true)}
-          className="cursor-pointer rounded-md bg-[#1c282b] px-2 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:bg-[#243438]"
+          className="cursor-pointer rounded-md bg-card px-2 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:bg-hover"
         >
           {leverage}x
         </button>
         <button
           type="button"
           onClick={() => setAccountModalOpen(true)}
-          className="truncate cursor-pointer rounded-md bg-[#1c282b] px-2 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:bg-[#243438]"
+          className="truncate cursor-pointer rounded-md bg-card px-2 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:bg-hover"
           title={`Account Type: ${accountType}`}
         >
           {accountType}
@@ -343,11 +347,24 @@ export function PerpOrderTicket({
       {/* AVAILABLE TO TRADE (PURE STABLECOIN COLLATERAL) */}
       <div className="flex flex-col gap-1.5 text-[11px]">
         <div className="flex justify-between">
-          <span className="text-muted">Available ({collateralAsset})</span>
-          <span className="font-mono text-ink">
-            {availableUsdc.toFixed(2)} {collateralAsset}
+          <span className="text-muted">Available USD Balance</span>
+          <span
+            className="font-mono text-ink"
+            title={`USDT ${usdtBal.toFixed(2)} + USDC ${usdcBal.toFixed(2)} + Velocity margin ${freeVelocityUsdt.toFixed(2)}`}
+          >
+            ${availableUsdc.toFixed(2)}
           </span>
         </div>
+        <div className="flex justify-between font-mono text-[10.5px] text-muted">
+          <span>USDT {usdtBal.toFixed(2)}</span>
+          <span>USDC {usdcBal.toFixed(2)}</span>
+          <span>Margin {freeVelocityUsdt.toFixed(2)}</span>
+        </div>
+        {singleStable && (
+          <div className="text-[10.5px] text-muted">
+            Holding only {usdcBal > 0 ? "USDC" : "USDT"}: the missing stablecoin is auto-converted via Jupiter.
+          </div>
+        )}
         <div className="flex justify-between">
           <span className="text-muted">Current Position</span>
           <span className="font-mono text-ink">
@@ -402,7 +419,7 @@ export function PerpOrderTicket({
                       key={mark}
                       className={`h-2.5 w-2.5 rotate-45 border transition-colors ${isPassed
                           ? "border-mint bg-mint"
-                          : "border-[#2a3f44] bg-card"
+                          : "border-border-hover bg-card"
                         }`}
                     />
                   );
@@ -508,39 +525,52 @@ export function PerpOrderTicket({
 
       {/* PROTECTION HEDGE */}
       <div className="flex flex-col gap-2">
-        <WarmCheckbox
-          checked={Boolean(equityAsset) || hedgeEnabled}
-          disabled={Boolean(equityAsset)}
-          onChange={onChangeHedgeEnabled}
-          label="Protection Hedge"
-        />
+        <div className="flex items-center justify-between gap-2">
+          <WarmCheckbox
+            checked={Boolean(equityAsset) || hedgeEnabled}
+            disabled={Boolean(equityAsset)}
+            onChange={onChangeHedgeEnabled}
+            label="Wick Liquidation Shield"
+          />
+          {(hedgeEnabled || equityAsset) && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-mint/30 bg-mint/10 px-2 py-0.5 text-[10px] font-semibold text-mint">
+              Atomic 1-Tx Execution
+            </span>
+          )}
+        </div>
         {(hedgeEnabled || equityAsset) && (
           <div className="flex flex-col gap-2">
             <button
               type="button"
               onClick={() => setHedgeDialogOpen(true)}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-[11px] transition-colors hover:border-mint/60 hover:bg-card"
+              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-[11px] transition-colors ${
+                hedgeMarketTitle
+                  ? "border-border bg-surface hover:border-mint/60 hover:bg-card"
+                  : "border-amber-500/40 bg-amber-500/10 hover:border-amber-400/60"
+              }`}
             >
-              <span className="min-w-0 truncate font-semibold text-ink">
-                {hedgeMarketTitle || "Select Market"}
+              <span className={`min-w-0 truncate font-semibold ${hedgeMarketTitle ? "text-ink" : "text-amber-200"}`}>
+                {hedgeMarketTitle || `No live liquid hedge market for ${baseAsset}`}
               </span>
-              <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
-                <span
-                  className={`font-semibold uppercase ${
-                    (hedgeSelectedSide || recommendedOutcome) === "yes"
-                      ? "text-mint"
-                      : "text-red"
-                  }`}
-                >
-                  {(hedgeSelectedSide || recommendedOutcome).toUpperCase()}
+              {hedgeMarketTitle && (
+                <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
+                  <span
+                    className={`font-semibold uppercase ${
+                      (hedgeSelectedSide || recommendedOutcome) === "yes"
+                        ? "text-mint"
+                        : "text-red"
+                    }`}
+                  >
+                    {(hedgeSelectedSide || recommendedOutcome).toUpperCase()}
+                  </span>
+                  <span className="text-muted">•</span>
+                  <span className="text-muted">${hedgeAmountMusdc.toFixed(0)}</span>
                 </span>
-                <span className="text-muted">•</span>
-                <span className="text-muted">${hedgeAmountMusdc.toFixed(0)}</span>
-              </span>
+              )}
             </button>
 
             <TradeInput
-              label="Stake"
+              label="Shield Premium"
               value={hedgeStakeInput}
               onChange={(raw) => {
                 setHedgeStakeInput(raw);
@@ -563,38 +593,58 @@ export function PerpOrderTicket({
         )}
 
         {/* SUBMIT BUTTON */}
-        <button
-          type="button"
-          disabled={submitting || exceedsBalance}
-          onClick={() => {
-            const proIndex = PRO_ORDER_TYPES.indexOf(
-              orderKind as (typeof PRO_ORDER_TYPES)[number]
-            );
-            const orderTypeCode = proIndex >= 0 ? proIndex + 1 : 0;
-            onSubmit({
-              orderType: orderKind === "Market" ? "market" : "limit",
-              orderTypeCode,
-              limitPriceUsd: orderKind === "Market" ? undefined : Number(limitPrice) || undefined,
-              tpPriceUsd: tpslEnabled ? Number(tpPrice) || undefined : undefined,
-              slPriceUsd: tpslEnabled ? Number(slPrice) || undefined : undefined,
-              reduceOnly,
-              marginMode,
-              postOnly: tif === "ALO" ? 1 : 0,
-            });
-          }}
-          className={`w-full cursor-pointer rounded-lg px-4 py-2.5 text-xs font-bold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 ${side === "long" ? "bg-mint text-surface" : "bg-red text-surface"
-            }`}
-        >
-          {submitting
-            ? "Confirming Transaction..."
-            : exceedsBalance
-              ? "Insufficient Balance"
-              : equityAsset
-                ? `Activate ${displaySymbol} Hedge`
-                : hedgeEnabled
-                  ? <div className="flex justify-center"> <ShieldIcon /> {side.toUpperCase()}</div>
-                  : `${side.toUpperCase()}`}
-        </button>
+        {gateState === "disconnected" ? (
+          <button
+            type="button"
+            onClick={openConnectWallet}
+            className="w-full cursor-pointer rounded-lg bg-mint px-4 py-2.5 text-xs font-bold text-surface transition-opacity hover:opacity-90"
+          >
+            Connect Wallet
+          </button>
+        ) : gateState === "locked" ? (
+          <button
+            type="button"
+            onClick={openEstablishModal}
+            className="w-full cursor-pointer rounded-lg bg-gold px-4 py-2.5 text-xs font-bold text-surface transition-opacity hover:opacity-90"
+          >
+            Establish Connection
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={submitting || exceedsBalance || ((hedgeEnabled || Boolean(equityAsset)) && !hedgeMarketTitle)}
+            onClick={() => {
+              const proIndex = PRO_ORDER_TYPES.indexOf(
+                orderKind as (typeof PRO_ORDER_TYPES)[number]
+              );
+              const orderTypeCode = proIndex >= 0 ? proIndex + 1 : 0;
+              onSubmit({
+                orderType: orderKind === "Market" ? "market" : "limit",
+                orderTypeCode,
+                limitPriceUsd: orderKind === "Market" ? undefined : Number(limitPrice) || undefined,
+                tpPriceUsd: tpslEnabled ? Number(tpPrice) || undefined : undefined,
+                slPriceUsd: tpslEnabled ? Number(slPrice) || undefined : undefined,
+                reduceOnly,
+                marginMode,
+                postOnly: tif === "ALO" ? 1 : 0,
+              });
+            }}
+            className={`w-full cursor-pointer rounded-lg px-4 py-2.5 text-xs font-bold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 ${side === "long" ? "bg-mint text-surface" : "bg-red text-surface"
+              }`}
+          >
+            {submitting
+              ? "Confirming Transaction..."
+              : exceedsBalance
+                ? "Insufficient Balance"
+                : (hedgeEnabled || Boolean(equityAsset)) && !hedgeMarketTitle
+                  ? "No Matching Hedge Market"
+                  : equityAsset
+                    ? `Activate ${displaySymbol} Shield`
+                    : hedgeEnabled
+                      ? <span className="inline-flex items-center justify-center gap-1.5"><ShieldIcon /> <span>{side.toUpperCase()} + Shield</span></span>
+                      : `${side.toUpperCase()}`}
+          </button>
+        )}
 
         {/* ORDER METRICS */}
         <div className="flex flex-col gap-1 font-mono text-[11px] text-muted">
@@ -616,6 +666,22 @@ export function PerpOrderTicket({
             <span>Fees</span>
             <span className="text-ink">0.0450% / 0.0150%</span>
           </div>
+          {hedgeEnabled && hedgeMaxPayoutOut != null && hedgeMaxPayoutOut > 0 && (
+            <>
+              <div className="flex justify-between">
+                <span>Est. Shield Payout</span>
+                <span className="text-long">${hedgeMaxPayoutOut.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Margin Shield Coverage</span>
+                <span className="text-long">
+                  {collateralUsdc > 0
+                    ? `${Math.min(100, Math.round((hedgeMaxPayoutOut / collateralUsdc) * 100))}%`
+                    : "N/A"}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

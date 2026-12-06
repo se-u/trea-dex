@@ -173,7 +173,7 @@ export function OrderBookPanel({
                     className="pointer-events-none absolute inset-y-0 right-0 bg-red-500/15"
                     style={{ width: `${depthPct}%` }}
                   />
-                  <span className="relative z-10 text-[#ef5350]">
+                  <span className="relative z-10 text-short">
                     {row.price.toFixed(priceDecimals)}
                   </span>
                   <span className="relative z-10 text-right text-ink">
@@ -188,7 +188,7 @@ export function OrderBookPanel({
             </div>
 
           <div className="my-1 flex items-center justify-between border-y border-white/5 px-2 py-1.5 text-[11px]">
-            <span className="font-semibold text-[#ef5350]">
+            <span className="font-semibold text-short">
               Spread {spread.toFixed(priceDecimals)}
             </span>
             <span className="text-muted">{spreadPct.toFixed(3)}%</span>
@@ -221,10 +221,10 @@ export function OrderBookPanel({
                   }`}
                 >
                   <div
-                    className="pointer-events-none absolute inset-y-0 right-0 bg-emerald-500/15"
+                    className="pointer-events-none absolute inset-y-0 right-0 bg-long/15"
                     style={{ width: `${depthPct}%` }}
                   />
-                  <span className="relative z-10 text-[#26a69a]">
+                  <span className="relative z-10 text-long">
                     {row.price.toFixed(priceDecimals)}
                   </span>
                   <span className="relative z-10 text-right text-ink">
@@ -241,7 +241,7 @@ export function OrderBookPanel({
 
           {hovered && tooltipStats && (
             <div
-              className="pointer-events-none fixed z-50 w-48 rounded-xl border border-white/10 bg-[#1e1e1e]/95 p-3 text-xs shadow-xl backdrop-blur"
+              className="pointer-events-none fixed z-50 w-48 rounded-xl border border-border bg-card/95 p-3 text-xs shadow-xl backdrop-blur"
               style={{ top: hovered.top, left: hovered.left }}
             >
               <div className="flex justify-between py-0.5">

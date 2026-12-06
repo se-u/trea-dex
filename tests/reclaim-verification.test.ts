@@ -1,5 +1,11 @@
 import crypto from "crypto";
-import { Connection, Keypair, PublicKey } from "../web/node_modules/@solana/web3.js";
+import {
+  Connection,
+  Ed25519Program,
+  Keypair,
+  PublicKey,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
+} from "../web/node_modules/@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import {
   RECLAIM_ORG_ID,
@@ -61,10 +67,12 @@ describe("Reclaim Protocol zkTLS MVP integration", () => {
     } as unknown as Connection;
 
     const payer = Keypair.generate().publicKey;
+    const witness = Keypair.generate().publicKey;
     const pmMarket = Keypair.generate().publicKey;
     const { tx, marketRulePda } = await buildResolveWithZkTlsTx({
       connection: fakeConnection,
       payer,
+      witnessPublicKey: witness,
       pmMarket,
       claimInfoHash,
       proofSignature,
@@ -73,14 +81,20 @@ describe("Reclaim Protocol zkTLS MVP integration", () => {
     });
 
     expect(marketRulePda.equals(deriveMarketRulePda(pmMarket))).toBe(true);
-    expect(tx.instructions).toHaveLength(1);
+    expect(tx.instructions).toHaveLength(2);
 
-    const ix = tx.instructions[0];
+    const edIx = tx.instructions[0];
+    expect(edIx.programId.equals(Ed25519Program.programId)).toBe(true);
+    expect(edIx.keys).toHaveLength(0);
+    expect(edIx.data[0]).toBe(1);
+
+    const ix = tx.instructions[1];
     expect(ix.programId.toBase58()).toBe(PERP_PM_RESOLVER_PROGRAM_ID);
     expect(ix.keys[0].pubkey.equals(marketRulePda)).toBe(true);
     expect(ix.keys[1].pubkey.equals(deriveResolverAuthorityPda(pmMarket))).toBe(true);
     expect(ix.keys[2].pubkey.equals(pmMarket)).toBe(true);
     expect(ix.keys[4].pubkey.equals(new PublicKey(PM_AMM_PROGRAM_ID))).toBe(true);
+    expect(ix.keys[5].pubkey.equals(SYSVAR_INSTRUCTIONS_PUBKEY)).toBe(true);
 
     const expectedDisc = crypto
       .createHash("sha256")

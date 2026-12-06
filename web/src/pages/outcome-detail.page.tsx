@@ -1,20 +1,35 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
-import { AnchorProvider, Wallet } from "@anchor-lang/core";
-import { PmAmmClient } from "@pm-amm/sdk";
+import React, { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { ensureTradingKeypair, getTradingKeypair } from "../lib/tradingAccount";
+import { getTradingKeypair, isSurfpoolRpc, touchTradingSession } from "../lib/tradingAccount";
+import {
+  assertTradingAccountSolBalance,
+  InsufficientTradingSolError,
+  MIN_PM_AMM_SOL_LAMPORTS,
+  signAndSendTxWithKeypair,
+} from "../lib/pmAmmExec";
 import { useAppStore } from "../store/useAppStore";
-import { PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID } from "../config";
+import { SOLANA_RPC_URL } from "../config";
 import {
   decodeMarketName,
-  fetchAllPmAmmMarkets,
   marketState,
   quoteSwap,
-  type MarketListItem,
 } from "../lib/predictive";
-import { SOLANA_RPC_URL } from "../config";
+import { pmAmmKeys } from "../lib/queryKeys";
+import {
+  useChainNowQuery,
+  usePmAmmClient,
+  usePmAmmMarketDetailQuery,
+  usePmAmmMarketRuleQuery,
+  usePmAmmMarketsQuery,
+  useTradingAccountBalancesQuery,
+} from "../hooks/queries/usePmAmmQueries";
+import {
+  usePmAmmClaimWinningsMutation,
+  usePmAmmSwapMutation,
+  useTopUpTradingSolMutation,
+} from "../hooks/mutations/usePmAmmMutations";
 import { useToastStore } from "../store/useToastStore";
 import { OutcomeProbabilityChart } from "../components/outcomes/OutcomeProbabilityChart";
 import { OutcomeProbabilityChartSkeleton } from "../components/outcomes/OutcomeProbabilityChart.skeleton";
@@ -22,10 +37,7 @@ import { OutcomeTradeCard } from "../components/outcomes/OutcomeTradeCard";
 import { OutcomeTradeCardSkeleton } from "../components/outcomes/OutcomeTradeCard.skeleton";
 import { ReclaimVerifyPanel } from "../components/outcomes/ReclaimVerifyPanel";
 import { buildPlaceConditionalOrderTx } from "../lib/trea-core";
-import {
-  fetchMarketRulesMap,
-  type MarketRuleInfo,
-} from "../lib/trea-hedge";
+import { deriveResolverAuthorityPda } from "../lib/trea-hedge";
 import { Button, Card, EmptyState, SectionHeader, StatCard, StatusBadge, TokenBadgeCard } from "../components/ui";
 import { ChevronLeftIcon, TokenBadge } from "../components/ui/Icons";
 
@@ -53,86 +65,49 @@ export function OutcomeDetailView({
   const wallet = useWallet();
   const sessionVersion = useAppStore((s) => s.sessionVersion);
   const bumpSessionVersion = useAppStore((s) => s.bumpSessionVersion);
+  const agentWallet = useAppStore((s) => s.agentWallet);
+  const ownerAddress = wallet.publicKey?.toBase58() || agentWallet?.ownerAddress || "";
   const connection = useMemo(() => new Connection(SOLANA_RPC_URL, "confirmed"), []);
   const tradingKeypair = useMemo(
-    () => getTradingKeypair(wallet.publicKey?.toBase58() || ""),
-    [wallet.publicKey, sessionVersion]
+    () => getTradingKeypair(ownerAddress),
+    [ownerAddress, sessionVersion]
   );
-  const readKp = useMemo(() => tradingKeypair ?? Keypair.generate(), [tradingKeypair]);
-  const publicKey = readKp.publicKey;
-  const client = useMemo(() => {
-    const signerWallet = {
-      publicKey: readKp.publicKey,
-      signTransaction: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(tx: T) => {
-        if (tradingKeypair) {
-          if ("version" in tx && typeof tx.sign === "function") tx.sign([tradingKeypair]);
-          else if (typeof tx.partialSign === "function") tx.partialSign(tradingKeypair);
-        }
-        return tx;
-      },
-      signAllTransactions: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(txs: T[]) => {
-        if (tradingKeypair) {
-          for (const tx of txs) {
-            if ("version" in tx && typeof tx.sign === "function") tx.sign([tradingKeypair]);
-            else if (typeof tx.partialSign === "function") tx.partialSign(tradingKeypair);
-          }
-        }
-        return txs;
-      },
-    } as unknown as Wallet;
-    const provider = new AnchorProvider(connection, signerWallet, { commitment: "confirmed" });
-    return PmAmmClient.fromProvider(provider, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_COLLATERAL_MINT));
-  }, [connection, tradingKeypair]);
-  const [market, setMarket] = useState<MarketListItem | null>(null);
-  const [marketRule, setMarketRule] = useState<MarketRuleInfo | null>(null);
-  const [loading, setLoading] = useState(true);
+  const client = usePmAmmClient(connection, tradingKeypair);
+  const queryClient = useQueryClient();
+
+  const { data: market = null, isLoading: loading } = usePmAmmMarketDetailQuery(client, marketId);
+  const { data: marketRule = null } = usePmAmmMarketRuleQuery(connection, marketId);
+  const { data: rawMarkets = [] } = usePmAmmMarketsQuery(client);
+  const { data: chainNow } = useChainNowQuery(connection, { refetchInterval: 15_000 });
+  const allMarkets = useMemo(
+    () => rawMarkets.filter((m) => m.publicKey.toBase58() !== marketId).slice(0, 4),
+    [rawMarkets, marketId]
+  );
+  const { data: balances } = useTradingAccountBalancesQuery(connection, tradingKeypair, market);
+
   const [side, setSide] = useState<"yes" | "no">(initialSide);
+  const [tradeTab, setTradeTab] = useState<"buy" | "sell">("buy");
   const [amountMusdc, setAmountMusdc] = useState<number>(10);
-  const [yesBal, setYesBal] = useState(0);
-  const [noBal, setNoBal] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
+  const [slippageBps, setSlippageBps] = useState<number>(500);
+  const [solBalOverride, setSolBalOverride] = useState<number | null>(null);
+  const [limitSubmitting, setLimitSubmitting] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(true);
-  const [allMarkets, setAllMarkets] = useState<MarketListItem[]>([]);
   const showToast = useToastStore((s) => s.showToast);
   const clusterParam = "mainnet-beta";
 
-  const loadDetail = useCallback(async () => {
-    if (!client) return;
-    try {
-      const [mList, rulesMap] = await Promise.all([
-        fetchAllPmAmmMarkets(client).catch(() => []),
-        fetchMarketRulesMap(connection).catch(() => new Map<string, MarketRuleInfo>()),
-      ]);
-      const found = mList.find((m) => m.publicKey.toBase58() === marketId) || null;
-      setAllMarkets(mList.filter((m) => m.publicKey.toBase58() !== marketId).slice(0, 4));
-      setMarket(found);
-      setMarketRule(rulesMap.get(marketId) ?? null);
-      if (found && publicKey) {
-        const tokenAccounts = await connection
-          .getParsedTokenAccountsByOwner(publicKey, { programId: TOKEN_PROGRAM_ID })
-          .catch(() => ({ value: [] as any[] }));
-        let yb = 0;
-        let nb = 0;
-        for (const acc of tokenAccounts.value) {
-          const parsed = acc.account.data?.parsed?.info;
-          if (parsed?.mint === found.account.yesMint.toBase58()) {
-            yb = Number(parsed.tokenAmount?.uiAmount ?? 0);
-          } else if (parsed?.mint === found.account.noMint.toBase58()) {
-            nb = Number(parsed.tokenAmount?.uiAmount ?? 0);
-          }
-        }
-        setYesBal(yb);
-        setNoBal(nb);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [client, connection, marketId, publicKey]);
+  const swapMutation = usePmAmmSwapMutation();
+  const claimMutation = usePmAmmClaimWinningsMutation();
+  const topUpMutation = useTopUpTradingSolMutation();
 
-  useEffect(() => {
-    loadDetail();
-  }, [loadDetail]);
+  const yesBal = balances?.yesBal ?? 0;
+  const noBal = balances?.noBal ?? 0;
+  const tradingUsdcBal = balances?.tradingUsdcBal ?? null;
+  const tradingSolBal = solBalOverride ?? balances?.tradingSolBal ?? null;
+  const toppingUpSol = topUpMutation.isPending;
+  const submitting = swapMutation.isPending || claimMutation.isPending || limitSubmitting;
+
+  const invalidatePmAmm = () => queryClient.invalidateQueries({ queryKey: pmAmmKeys.all });
 
   if (loading) {
     return (
@@ -159,7 +134,7 @@ export function OutcomeDetailView({
             <button
               type="button"
               onClick={onBack}
-              className="cursor-pointer rounded-lg bg-[#50d2c1] px-4 py-2 text-xs font-bold text-[#0b1416]"
+              className="cursor-pointer rounded-lg bg-mint px-4 py-2 text-xs font-bold text-surface"
             >
               Back to Outcomes
             </button>
@@ -169,7 +144,7 @@ export function OutcomeDetailView({
     );
   }
 
-  const st = marketState(market.account);
+  const st = marketState(market.account, chainNow);
   const title = decodeMarketName(market.account.name as any, marketId.slice(0, 8));
   const badge = inferBadgeSymbol(title);
   const yesPct = Math.round(st.price * 100);
@@ -178,54 +153,115 @@ export function OutcomeDetailView({
   const isClosed = st.resolved || st.expired;
 
   const quote = (() => {
-    if (isClosed) return null;
+    if (isClosed || amountMusdc <= 0) return null;
     try {
-      return quoteSwap(
-        market.account,
-        side === "yes" ? "usdcToYes" : "usdcToNo",
-        Math.round(amountMusdc * 1_000_000)
-      );
+      const dir =
+        tradeTab === "sell"
+          ? side === "yes"
+            ? "yesToUsdc"
+            : "noToUsdc"
+          : side === "yes"
+            ? "usdcToYes"
+            : "usdcToNo";
+      return quoteSwap(market.account, dir, Math.round(amountMusdc * 1_000_000), chainNow);
     } catch {
       return null;
     }
   })();
 
-  const handleBuy = async () => {
-    if (!client || !quote || isClosed || submitting) return;
-    setSubmitting(true);
+  const priceImpactPct = (() => {
+    if (!quote || quote.out <= 0) return null;
+    const spot = side === "yes" ? st.price : 1 - st.price;
+    if (spot <= 0) return null;
+    const rawIn = Math.round(amountMusdc * 1_000_000);
+    const netIn = rawIn * 0.98;
+    const execPrice = tradeTab === "sell" ? quote.out / netIn : netIn / quote.out;
+    if (execPrice <= 0) return null;
+    const impact =
+      tradeTab === "sell"
+        ? ((spot - execPrice) / spot) * 100
+        : ((execPrice - spot) / spot) * 100;
+    return Math.max(0, impact);
+  })();
+
+  const resolveActiveTradingKeypair = async () => {
+    if (!tradingKeypair) {
+      throw new Error("Trading session locked. Click 'Establish Connection' first.");
+    }
+    touchTradingSession(ownerAddress);
+    return tradingKeypair;
+  };
+
+  const handleTopUpSol = async () => {
     try {
+      const activeKp = await resolveActiveTradingKeypair();
+      const sig = await topUpMutation.mutateAsync({
+        connection,
+        tradingPubkey: activeKp.publicKey,
+        mainWalletPubkey: wallet.publicKey ?? null,
+        sendTransaction: wallet.sendTransaction,
+        amountSol: 0.05,
+      });
+      setSolBalOverride(null);
+      showToast({
+        variant: "success",
+        title: "Trading Account Funded",
+        message: "Added SOL for gas & ATA rent to your Trading Account.",
+        explorerUrl: isSurfpoolRpc() ? undefined : `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+      });
+    } catch (err: any) {
+      showToast({
+        variant: "error",
+        title: "Top Up Failed",
+        message: err?.message || "Failed to top up SOL",
+      });
+    }
+  };
+
+  const handleBuy = async () => {
+    if (!quote || isClosed || submitting) return;
+    try {
+      const activeKp = await resolveActiveTradingKeypair();
       const rawIn = Math.round(amountMusdc * 1_000_000);
-      const minOut = Math.floor(quote.out * 0.95);
-      const sig = await client.send.swap(
-        market.publicKey,
-        side === "yes" ? "usdcToYes" : "usdcToNo",
-        rawIn,
-        minOut
-      );
+      const minOut = Math.floor((quote.out * (10_000 - slippageBps)) / 10_000);
+      const sig = await swapMutation.mutateAsync({
+        connection,
+        signer: activeKp,
+        market: market.publicKey,
+        marketAccount: market.account,
+        direction: side === "yes" ? "usdcToYes" : "usdcToNo",
+        amountInRaw: rawIn,
+        minOutputRaw: minOut,
+      });
       showToast({
         variant: "success",
         title: `Bought ${side.toUpperCase()}`,
         message: `Swapped ${amountMusdc} USDC into ${side.toUpperCase()} shares.`,
         explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
       });
-      await loadDetail();
     } catch (err: any) {
+      if (err instanceof InsufficientTradingSolError) {
+        setSolBalOverride(err.currentLamports / LAMPORTS_PER_SOL);
+      }
       showToast({
         variant: "error",
         title: "Swap Failed",
         message: err?.message || "Swap failed",
       });
-    } finally {
-      setSubmitting(false);
     }
   };
 
-  const handleSellOrClaim = async (outcome: "yes" | "no") => {
-    if (!client || submitting) return;
-    setSubmitting(true);
+  const handleSellOrClaim = async (outcome: "yes" | "no", customShares?: number) => {
+    if (submitting) return;
     try {
+      const activeKp = await resolveActiveTradingKeypair();
       if (st.resolved) {
-        const sig = await client.send.claimWinnings(market.publicKey);
+        const sig = await claimMutation.mutateAsync({
+          connection,
+          signer: activeKp,
+          market: market.publicKey,
+          collateralMint: market.account.collateralMint,
+        });
         showToast({
           variant: "success",
           title: "Winnings Claimed",
@@ -234,32 +270,44 @@ export function OutcomeDetailView({
         });
       } else {
         const bal = outcome === "yes" ? yesBal : noBal;
-        const rawIn = Math.floor(bal * 1_000_000);
+        const sellAmt = customShares !== undefined ? Math.min(customShares, bal) : bal;
+        const rawIn = Math.floor(sellAmt * 1_000_000);
+        if (rawIn <= 0) {
+          throw new Error(`No ${outcome.toUpperCase()} shares available to sell.`);
+        }
         const dir = outcome === "yes" ? "yesToUsdc" : "noToUsdc";
-        const q = quoteSwap(market.account, dir, rawIn);
-        const minOut = Math.floor(q.out * 0.92);
-        const sig = await client.send.swap(market.publicKey, dir, rawIn, minOut);
+        const q = quoteSwap(market.account, dir, rawIn, chainNow);
+        const minOut = Math.max(1, Math.floor((q.out * (10_000 - slippageBps)) / 10_000));
+        const sig = await swapMutation.mutateAsync({
+          connection,
+          signer: activeKp,
+          market: market.publicKey,
+          marketAccount: market.account,
+          direction: dir,
+          amountInRaw: rawIn,
+          minOutputRaw: minOut,
+        });
         showToast({
           variant: "success",
           title: `Sold ${outcome.toUpperCase()}`,
-          message: `Exited ${bal.toFixed(2)} ${outcome.toUpperCase()} shares.`,
+          message: `Exited ${sellAmt.toFixed(2)} ${outcome.toUpperCase()} shares.`,
           explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
         });
       }
-      await loadDetail();
     } catch (err: any) {
+      if (err instanceof InsufficientTradingSolError) {
+        setSolBalOverride(err.currentLamports / LAMPORTS_PER_SOL);
+      }
       showToast({
         variant: "error",
         title: "Exit / Claim Failed",
         message: err?.message || "Exit / Claim failed",
       });
-    } finally {
-      setSubmitting(false);
     }
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 text-[#e6f1f2]">
+    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 text-ink">
       <div className="flex items-center gap-3">
         <Button
           variant="secondary"
@@ -272,6 +320,9 @@ export function OutcomeDetailView({
         </Button>
         <StatusBadge variant={isClosed ? "neutral" : "emerald"}>
           {st.resolved ? "RESOLVED" : st.expired ? "EXPIRED" : "LIVE TRADING"}
+        </StatusBadge>
+        <StatusBadge variant={marketRule?.ruleKind === 2 ? "amber" : "mint"}>
+          {marketRule?.ruleKind === 2 ? "zkTLS Reclaim Proof" : "Velocity Oracle"}
         </StatusBadge>
       </div>
 
@@ -320,7 +371,7 @@ export function OutcomeDetailView({
               resolved={st.resolved}
               expired={st.expired}
               connection={connection}
-              onResolved={loadDetail}
+              onResolved={invalidatePmAmm}
             />
           )}
 
@@ -346,6 +397,18 @@ export function OutcomeDetailView({
                   <span className="font-mono text-ink">
                     {marketId.slice(0, 6)}...{marketId.slice(-4)}
                   </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted">Resolver Authority PDA</span>
+                  <a
+                    href={`https://explorer.solana.com/address/${deriveResolverAuthorityPda(market.publicKey).toBase58()}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-mint hover:underline"
+                  >
+                    {deriveResolverAuthorityPda(market.publicKey).toBase58().slice(0, 6)}...
+                    {deriveResolverAuthorityPda(market.publicKey).toBase58().slice(-4)}
+                  </a>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted">Pool Liquidity</span>
@@ -423,27 +486,43 @@ export function OutcomeDetailView({
             onChangeSide={setSide}
             yesPct={yesPct}
             noPct={noPct}
+            tradeTab={tradeTab}
+            onChangeTradeTab={setTradeTab}
             amountMusdc={amountMusdc}
             onChangeAmountMusdc={setAmountMusdc}
-            availableMusdc={liqUsd}
+            availableMusdc={tradingUsdcBal ?? liqUsd}
+            availableYesShares={yesBal}
+            availableNoShares={noBal}
             payoutUsd={quote ? quote.out / 1_000_000 : 0}
+            priceImpactPct={priceImpactPct}
+            slippageBps={slippageBps}
+            onChangeSlippageBps={setSlippageBps}
             isClosed={isClosed}
             resolved={st.resolved}
             submitting={submitting}
+            solWarning={
+              tradingSolBal !== null && tradingSolBal < MIN_PM_AMM_SOL_LAMPORTS / LAMPORTS_PER_SOL
+                ? {
+                    message: `Low Trading Account SOL (${tradingSolBal.toFixed(4)} SOL). Top up at least 0.01 SOL for gas & ATA rent.`,
+                    onTopUpSol: handleTopUpSol,
+                    toppingUp: toppingUpSol,
+                    ctaLabel: isSurfpoolRpc()
+                      ? "Airdrop 1 SOL to Trading Account"
+                      : "Top Up 0.05 SOL from Main Wallet",
+                  }
+                : null
+            }
             onSubmit={async (opts) => {
               if (opts?.tradeTab === "sell") {
-                await handleSellOrClaim(side);
+                await handleSellOrClaim(side, amountMusdc);
                 return;
               }
               if (opts?.orderType === "Limit") {
                 if (submitting) return;
-                setSubmitting(true);
+                setLimitSubmitting(true);
                 try {
-                  const activeKp = await ensureTradingKeypair(
-                    wallet.publicKey?.toBase58() || "",
-                    wallet.signMessage
-                  );
-                  bumpSessionVersion();
+                  const activeKp = await resolveActiveTradingKeypair();
+                  await assertTradingAccountSolBalance(connection, activeKp.publicKey, 5_000_000);
                   const tx = await buildPlaceConditionalOrderTx({
                     connection,
                     owner: activeKp.publicKey,
@@ -454,16 +533,14 @@ export function OutcomeDetailView({
                     triggerPriceUsd: (opts.limitCents ?? yesPct) / 100,
                     executeImmediately: false,
                   });
-                  tx.sign(activeKp);
-                  const sig = await connection.sendRawTransaction(tx.serialize());
-                  await connection.confirmTransaction(sig, "confirmed");
+                  const sig = await signAndSendTxWithKeypair(connection, tx, activeKp);
                   showToast({
                     variant: "success",
                     title: "Limit Outcome Order Placed",
                     message: `Placed ${side.toUpperCase()} Limit @ ${(opts.limitCents ?? yesPct).toFixed(1)}¢ on-chain.`,
                     explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
                   });
-                  await loadDetail();
+                  await invalidatePmAmm();
                 } catch (err: any) {
                   showToast({
                     variant: "error",
@@ -471,7 +548,7 @@ export function OutcomeDetailView({
                     message: err?.message || "Failed to place limit order",
                   });
                 } finally {
-                  setSubmitting(false);
+                  setLimitSubmitting(false);
                 }
                 return;
               }

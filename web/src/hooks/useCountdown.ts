@@ -10,7 +10,9 @@ export function useNowMs(enabled: boolean = true): number {
   useEffect(() => {
     if (!enabled) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNowMs(Date.now());
+    }, 1000);
     return () => window.clearInterval(id);
   }, [enabled]);
 

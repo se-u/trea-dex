@@ -16,6 +16,7 @@ export interface ModalProps extends React.ComponentPropsWithoutRef<"div"> {
   size?: ModalSize;
   closeOnBackdrop?: boolean;
   closeOnEsc?: boolean;
+  backdropBlur?: boolean;
 }
 
 export function Modal({
@@ -24,6 +25,7 @@ export function Modal({
   size = "md",
   closeOnBackdrop = true,
   closeOnEsc = true,
+  backdropBlur = true,
   className = "",
   children,
   ...rest
@@ -44,7 +46,9 @@ export function Modal({
       data-ui="modal"
       role="presentation"
       onClick={closeOnBackdrop ? onClose : undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 ${
+        backdropBlur ? "backdrop-blur-xs" : ""
+      }`.trim()}
     >
       <div
         role="dialog"

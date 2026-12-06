@@ -65,3 +65,43 @@ export async function fetchIndexedOrderHistory(
     return [];
   }
 }
+
+export interface GlobalOrderHistoryRow {
+  id: string;
+  walletAddress: string;
+  asset: string;
+  side: "long" | "short";
+  filledAmount: number;
+  totalAmount: number;
+  avgPrice: number | null;
+  status: "Filled" | "Cancelled";
+  txSignature: string | null;
+  createdAt: string;
+}
+
+export async function fetchGlobalOrderHistory(limit = 200): Promise<GlobalOrderHistoryRow[]> {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase
+      .from("order_history")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error || !Array.isArray(data)) return [];
+    return data.map((row: any) => ({
+      id: String(row.id),
+      walletAddress: String(row.wallet_address || ""),
+      asset: String(row.asset || ""),
+      side: row.side === "short" ? "short" : "long",
+      filledAmount: Number(row.filled_amount ?? 0),
+      totalAmount: Number(row.total_amount ?? 0),
+      avgPrice: row.avg_price !== null && row.avg_price !== undefined ? Number(row.avg_price) : null,
+      status: row.status === "Cancelled" ? "Cancelled" : "Filled",
+      txSignature: row.tx_signature ? String(row.tx_signature) : null,
+      createdAt: String(row.created_at || ""),
+    }));
+  } catch {
+    return [];
+  }
+}

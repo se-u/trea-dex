@@ -1,24 +1,54 @@
 @import "tailwindcss";
 
+:root {
+  /* Surface & Background */
+  --bg-base: #0b1416;
+  --bg-surface: #0f1a1c;
+  --bg-elevated: #1c2226;
+  --bg-hover: #242c31;
+
+  /* Border & Text Hierarchy */
+  --border-subtle: #283036;
+  --border-strong: #364048;
+  --border-handle: #414d56;
+  --text-primary: #e6f1f2;
+  --text-muted: #7d9296;
+
+  /* Brand Accent (Unified Mint-Teal) */
+  --accent-primary: #50d2c1;
+  --accent-primary-hover: #3fc2b1;
+  --accent-primary-ink: #c6f7f0;
+  --accent-primary-bg: #102426;
+  --accent-primary-bg-end: #163336;
+
+  /* Semantic Trading & Shield Colors */
+  --color-long: #50d2c1;
+  --color-short: #ed7088;
+  --color-shield: #50d2c1;
+  --color-warning: #f59e0b;
+}
+
 @theme {
-  --color-surface: #0b1416;
-  /*--color-panel: #0f1a1c;*/
-  --color-panel: #121213;
-  --color-card: #121d20;
-  --color-hover: #162629;
-  --color-border: #1e2f33;
-  --color-border-hover: #2a4247;
-  --color-handle: #334f55;
-  --color-mint: #50d2c1;
-  --color-mint-hover: #3fc2b1;
-  --color-red: #ed7088;
-  --color-amber: #f59e0b;
-  --color-ink: #e6f1f2;
-  --color-muted: #7d9296;
-  --color-gold: #c8a986;
-  --color-gold-ink: #edd1b0;
-  --color-gold-bg: #1a1510;
-  --color-gold-bg-end: #261e16;
+  --color-surface: var(--bg-base);
+  --color-panel: var(--bg-surface);
+  --color-card: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+  --color-border: var(--border-subtle);
+  --color-border-hover: var(--border-strong);
+  --color-handle: var(--border-handle);
+  --color-mint: var(--accent-primary);
+  --color-mint-hover: var(--accent-primary-hover);
+  --color-long: var(--color-long);
+  --color-short: var(--color-short);
+  --color-shield: var(--color-shield);
+  --color-red: var(--color-short);
+  --color-amber: var(--color-warning);
+  --color-ink: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-gold: var(--accent-primary);
+  --color-gold-ink: var(--accent-primary-ink);
+  --color-gold-bg: var(--accent-primary-bg);
+  --color-gold-bg-end: var(--accent-primary-bg-end);
 }
 
 @layer base {
@@ -26,8 +56,8 @@
   body,
   #root {
     min-height: 100%;
-    background-color: #0b1416;
-    color: #e6f1f2;
+    background-color: var(--bg-base);
+    color: var(--text-primary);
     font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
   }

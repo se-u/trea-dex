@@ -237,6 +237,84 @@ export interface CronTickLog {
   error?: string;
 }
 
+export interface TicketPrefill {
+  asset: "SOL" | "BTC" | "ETH";
+  side: "long" | "short";
+  leverage?: number;
+  collateralUsdc?: number;
+  hedgeAmountMusdc?: number;
+  pmMarketPubkey?: string;
+}
+
+export type DecisionArtifact =
+  | {
+      type: "instrument_verdict";
+      title: string;
+      asset: string;
+      spotPriceUsd: number;
+      recommended: "perps" | "pm_amm" | "hybrid";
+      perps: {
+        roiPct: number;
+        feePct: number;
+        liquidationRisk: string;
+        summary: string;
+      };
+      pmAmm: {
+        roiPct: number;
+        feePct: number;
+        liquidationRisk: string;
+        summary: string;
+      };
+      prefill?: TicketPrefill;
+    }
+  | {
+      type: "hedge_payoff";
+      title: string;
+      asset: string;
+      spotPriceUsd: number;
+      leverage: number;
+      collateralUsdc: number;
+      hedgeStakeMusdc: number;
+      scenarios: Array<{
+        label: string;
+        priceMovePct: number;
+        targetPriceUsd: number;
+        unhedgedPnlUsd: number;
+        hedgedPnlUsd: number;
+      }>;
+      prefill?: TicketPrefill;
+    }
+  | {
+      type: "edge_finder";
+      title: string;
+      asset: string;
+      spotPriceUsd: number;
+      markets: Array<{
+        pubkey: string;
+        name: string;
+        strikeUsd: number | null;
+        distancePct: number | null;
+        yesOddsPct: number;
+        noOddsPct: number;
+        payoutMultiplier: number;
+        secondsLeft: number;
+      }>;
+      prefill?: TicketPrefill;
+    }
+  | {
+      type: "catalyst_matrix";
+      title: string;
+      events: Array<{
+        pubkey: string;
+        name: string;
+        expiryLabel: string;
+        yesOddsPct: number;
+        noOddsPct: number;
+        strategyOption: string;
+      }>;
+      prefill?: TicketPrefill;
+    };
+
 export interface ChatMessage {
   id: string;
   sender: "user" | "treasol";
@@ -247,6 +325,7 @@ export interface ChatMessage {
   pendingActions?: PendingTradeAction[];
   toolCalls?: McpToolCallRecord[];
   provenance?: ProvenanceBadgeInfo;
+  artifact?: DecisionArtifact;
 }
 
 export interface WalletBalance {

@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { CloseIcon } from "./Icons";
 import { useToastStore } from "../../store/useToastStore";
+import { TradeMilestoneToast } from "./TradeMilestoneToast";
 
 export function ToastViewport() {
-  const { toasts, dismissToast } = useToastStore();
+  const { toasts, milestoneToasts, dismissToast } = useToastStore();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  if (toasts.length === 0) return null;
+  if (toasts.length === 0 && milestoneToasts.length === 0) return null;
 
   const handleCopyError = (id: string, title: string, message?: string) => {
     const fullText = message ? `${title}: ${message}` : title;
@@ -16,7 +17,16 @@ export function ToastViewport() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div className="fixed top-16 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+      {milestoneToasts.map((m) => (
+        <TradeMilestoneToast
+          key={m.id}
+          title={m.title}
+          steps={m.steps}
+          onRetry={m.onRetry}
+          onDismiss={() => dismissToast(m.id)}
+        />
+      ))}
       {toasts.map((toast) => {
         const isError = toast.variant === "error";
         return (

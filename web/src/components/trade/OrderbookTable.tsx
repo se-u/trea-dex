@@ -85,7 +85,7 @@ export function OrderbookTable({
   return (
     <div className="w-full select-none text-xs">
       {subTabs && (
-        <div className="mb-3 inline-flex rounded-lg border border-white/10 bg-[#141414] p-0.5 m-1">
+        <div className="mb-3 inline-flex rounded-lg border border-border bg-panel p-0.5 m-1">
           {subTabs.items.map((tab) => (
             <button
               key={tab}
@@ -93,8 +93,8 @@ export function OrderbookTable({
               onClick={() => subTabs.onChange(tab)}
               className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition ${
                 subTabs.active === tab
-                  ? "bg-[#242424] text-white"
-                  : "text-[#7a7a7a] hover:text-white"
+                  ? "bg-hover text-ink"
+                  : "text-muted hover:text-ink"
               }`}
             >
               {tab}
@@ -106,7 +106,7 @@ export function OrderbookTable({
       <div className="overflow-x-auto">
         <table className="w-full min-w-max border-collapse text-left">
           <thead>
-            <tr className="border-b border-white/5 text-[11px] font-normal text-[#8a8a8a]">
+            <tr className="border-b border-border text-[11px] font-normal text-muted">
               {columns.map((col) => (
                 <th
                   key={col.key}
@@ -117,14 +117,14 @@ export function OrderbookTable({
                   <span className="inline-flex items-center gap-1">
                     <span
                       className={
-                        col.dashed ? "border-b border-dashed border-[#555] pb-0.5" : ""
+                        col.dashed ? "border-b border-dashed border-border-hover pb-0.5" : ""
                       }
                     >
                       {col.label}
                     </span>
                     {col.sortable && (
                       <svg
-                        className="h-2.5 w-2.5 text-[#555]"
+                        className="h-2.5 w-2.5 text-muted"
                         viewBox="0 0 10 14"
                         fill="currentColor"
                         aria-hidden="true"
@@ -161,9 +161,9 @@ export function OrderbookTable({
           <div className="flex flex-col items-center justify-center py-12">
             <div className="relative flex items-center justify-center">
               <div className="absolute h-20 w-20 rounded-full bg-white/[0.03] blur-xl" />
-              <div className="relative flex h-12 w-12 items-center justify-center rounded-xl border border-white/[0.06] bg-[#161616]">
+              <div className="relative flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-card">
                 <svg
-                  className="h-6 w-6 text-[#2e2e2e]"
+                  className="h-6 w-6 text-muted/40"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -174,9 +174,9 @@ export function OrderbookTable({
                   <path d="M7 8h10M7 12h7M7 16h4" />
                 </svg>
               </div>
-              <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#0e0e0e]">
+              <div className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-surface">
                 <svg
-                  className="h-5 w-5 text-[#c2a887]"
+                  className="h-5 w-5 text-gold"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -189,7 +189,7 @@ export function OrderbookTable({
                 </svg>
               </div>
             </div>
-            <p className="mt-4 text-sm text-[#d4d4d4]">{emptyText}</p>
+            <p className="mt-4 text-sm text-ink">{emptyText}</p>
           </div>
         )}
       </div>

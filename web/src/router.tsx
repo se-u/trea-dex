@@ -1,20 +1,33 @@
-import React, { useMemo } from "react";
+import React, { Suspense, lazy, useMemo } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { AgentGrid } from "./pages/agents.page";
-import { TokenDetailView } from "./pages/trade.page";
-import { OutcomeDetailView } from "./pages/outcome-detail.page";
-import { AgentWalletView } from "./pages/wallet.page";
-import { TrySandboxView } from "./pages/outcomes.page";
-import { StatsView } from "./pages/stats.page";
-import { AgentItem, AgentWalletInfo, ExecutionMode, OnChainPermitInfo, PaperTrade } from "./types";
+import { AgentWalletInfo, ExecutionMode, OnChainPermitInfo, PaperTrade } from "./types";
 
-export type AppRoute = "trade" | "outcomes" | "stats" | "agent" | "wallet";
+const TokenDetailView = lazy(() =>
+  import("./pages/trade.page").then((m) => ({ default: m.TokenDetailView }))
+);
+const OutcomeDetailView = lazy(() =>
+  import("./pages/outcome-detail.page").then((m) => ({ default: m.OutcomeDetailView }))
+);
+const AgentWalletView = lazy(() =>
+  import("./pages/wallet.page").then((m) => ({ default: m.AgentWalletView }))
+);
+const TrySandboxView = lazy(() =>
+  import("./pages/outcomes.page").then((m) => ({ default: m.TrySandboxView }))
+);
+const StatsView = lazy(() =>
+  import("./pages/stats.page").then((m) => ({ default: m.StatsView }))
+);
+const VaultsView = lazy(() =>
+  import("./pages/vaults.page").then((m) => ({ default: m.VaultsView }))
+);
+
+export type AppRoute = "trade" | "outcomes" | "vaults" | "stats" | "wallet";
 
 export const ROUTES = {
   trade: "/trade",
   outcomes: "/outcomes",
+  vaults: "/vaults",
   stats: "/stats",
-  agent: "/agent",
   wallet: "/wallet",
   walletSecurity: "/wallet/security",
 } as const;
@@ -29,8 +42,8 @@ export interface NavItemConfig {
 export const NAV_ITEMS: NavItemConfig[] = [
   { route: "trade", path: ROUTES.trade, label: "Trade" },
   { route: "outcomes", path: ROUTES.outcomes, label: "Outcomes" },
+  { route: "vaults", path: ROUTES.vaults, label: "Vaults" },
   { route: "stats", path: ROUTES.stats, label: "Stats" },
-  { route: "agent", path: ROUTES.agent, label: "Agents" },
 ];
 
 export function useAppRouter() {
@@ -40,8 +53,8 @@ export function useAppRouter() {
   const route: AppRoute = useMemo(() => {
     const clean = (location.pathname.replace(/\/+$/, "") || "/").toLowerCase();
     if (clean === "/outcomes" || clean.startsWith("/outcomes/")) return "outcomes";
+    if (clean === "/vaults") return "vaults";
     if (clean === "/stats") return "stats";
-    if (clean === "/agent") return "agent";
     if (clean === "/wallet" || clean === "/wallet/security") return "wallet";
     return "trade";
   }, [location.pathname]);
@@ -68,12 +81,6 @@ interface MainViewportProps {
   onSaveSecuritySettings: (settings: { dailyBudgetUsd: number; slippageBps: number }) => Promise<void>;
   onRevokeSecurity: () => Promise<void>;
   securitySaving: boolean;
-  loadingAgents?: boolean;
-  treasolAgents: AgentItem[];
-  communityAgents: AgentItem[];
-  selectedAgent: AgentItem | null;
-  onSelectAgent: (agent: AgentItem) => void;
-  onBuildYourOwnClick: () => void;
 }
 
 function TokenDetailRoute({
@@ -114,7 +121,7 @@ function OutcomeDetailRoute({ navigate }: { navigate: (to: string) => void }) {
 }
 
 export function MainViewport(props: MainViewportProps) {
-  const renderWalletView = (initialBottomTab: "strategies" | "security") => (
+  const renderWalletView = (initialBottomTab: "positions" | "security") => (
     <AgentWalletView
       mainWalletAddress={props.mainWalletAddress}
       agentWallet={props.agentWallet}
@@ -135,49 +142,45 @@ export function MainViewport(props: MainViewportProps) {
   );
 
   return (
-    <Routes>
-      <Route path="/" element={<Navigate to={ROUTES.trade} replace />} />
-      <Route
-        path={ROUTES.trade}
-        element={
-          <TokenDetailRoute
-            mainWalletAddress={props.mainWalletAddress}
-            paperTrades={props.paperTrades}
-            navigate={props.navigate}
-            onSendPrompt={props.onSendPrompt}
-          />
-        }
-      />
-      <Route
-        path={`${ROUTES.trade}/:symbol`}
-        element={
-          <TokenDetailRoute
-            mainWalletAddress={props.mainWalletAddress}
-            paperTrades={props.paperTrades}
-            navigate={props.navigate}
-            onSendPrompt={props.onSendPrompt}
-          />
-        }
-      />
-      <Route path={ROUTES.outcomes} element={<TrySandboxView />} />
-      <Route path={`${ROUTES.outcomes}/:marketId`} element={<OutcomeDetailRoute navigate={props.navigate} />} />
-      <Route path={ROUTES.stats} element={<StatsView />} />
-      <Route
-        path={ROUTES.agent}
-        element={
-          <AgentGrid
-            loading={props.loadingAgents}
-            agents={props.treasolAgents}
-            communityAgents={props.communityAgents}
-            selectedAgent={props.selectedAgent}
-            onSelectAgent={props.onSelectAgent}
-            onBuildYourOwnClick={props.onBuildYourOwnClick}
-          />
-        }
-      />
-      <Route path={ROUTES.wallet} element={renderWalletView("strategies")} />
-      <Route path={ROUTES.walletSecurity} element={renderWalletView("security")} />
-      <Route path="*" element={<Navigate to={ROUTES.trade} replace />} />
-    </Routes>
+    <Suspense
+      fallback={
+        <div className="flex h-full min-h-[240px] items-center justify-center text-xs text-muted">
+          Loading view...
+        </div>
+      }
+    >
+      <Routes>
+        <Route path="/" element={<Navigate to={ROUTES.trade} replace />} />
+        <Route
+          path={ROUTES.trade}
+          element={
+            <TokenDetailRoute
+              mainWalletAddress={props.mainWalletAddress}
+              paperTrades={props.paperTrades}
+              navigate={props.navigate}
+              onSendPrompt={props.onSendPrompt}
+            />
+          }
+        />
+        <Route
+          path={`${ROUTES.trade}/:symbol`}
+          element={
+            <TokenDetailRoute
+              mainWalletAddress={props.mainWalletAddress}
+              paperTrades={props.paperTrades}
+              navigate={props.navigate}
+              onSendPrompt={props.onSendPrompt}
+            />
+          }
+        />
+        <Route path={ROUTES.outcomes} element={<TrySandboxView />} />
+        <Route path={`${ROUTES.outcomes}/:marketId`} element={<OutcomeDetailRoute navigate={props.navigate} />} />
+        <Route path={ROUTES.vaults} element={<VaultsView />} />
+        <Route path={ROUTES.stats} element={<StatsView />} />
+        <Route path={ROUTES.wallet} element={renderWalletView("positions")} />
+        <Route path={ROUTES.walletSecurity} element={renderWalletView("security")} />
+        <Route path="*" element={<Navigate to={ROUTES.trade} replace />} />
+      </Routes>
+    </Suspense>
   );
 }

@@ -4,7 +4,7 @@ export type CardVariant = "panel" | "card" | "glass";
 
 const VARIANT_CLASSES: Record<CardVariant, string> = {
   panel: "border-border bg-panel",
-  card: "border-border bg-card",
+  card: "border-border bg-card shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
   glass: "border-white/10 bg-surface/90",
 };
 

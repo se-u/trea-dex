@@ -116,7 +116,7 @@ export const OutcomeCard: React.FC<OutcomeCardProps> = ({
                 onSelect();
                 onPickOutcome?.("no");
               }}
-              className="w-[72px] cursor-pointer rounded-lg border border-[#357a73] bg-[#132929] py-1.5 font-mono text-xs font-semibold text-[#50d2c1] transition-colors hover:bg-[#193636]"
+              className="w-[72px] cursor-pointer rounded-lg border border-mint/40 bg-mint/15 py-1.5 font-mono text-xs font-semibold text-mint transition-colors hover:bg-mint/25"
             >
               {noPct}%
             </button>
@@ -125,9 +125,9 @@ export const OutcomeCard: React.FC<OutcomeCardProps> = ({
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between pt-0.5 text-[11.5px] text-[#7d9296]">
+      <div className="flex items-center justify-between pt-0.5 text-[11.5px] text-muted">
         <span className="font-mono">~${tvlApprox.toFixed(1)} pool depth</span>
-        <span className={`font-medium ${isSelected ? "text-[#50d2c1]" : "text-[#7d9296]"}`}>
+        <span className={`font-medium ${isSelected ? "text-mint" : "text-muted"}`}>
           {isSelected ? "Selected for Hedge" : "Select Market"}
         </span>
       </div>

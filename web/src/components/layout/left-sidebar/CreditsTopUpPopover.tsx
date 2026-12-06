@@ -1,5 +1,4 @@
 import { useEffect, useState, RefObject } from "react";
-import { MetalFx } from "metal-fx";
 import { AlertBanner, ChipGroup, IconButton, Input } from "../../ui";
 import { BoltIcon, CloseIcon, WalletIcon, SolanaMark } from "../../ui/Icons";
 import { AiCreditBalance, CreditPurchaseRecord, SplBalances } from "../../../types";
@@ -244,10 +243,9 @@ export function CreditsTopUpPopover({
         >
           Close
         </button>
-        <MetalFx preset="chromatic" theme="dark" strength={0.9} borderRadius={8} className="inline-flex">
-          <button
-            type="button"
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-mint text-surface hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
+        <button
+          type="button"
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-mint text-surface hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
             disabled={creditPayLoading || !onPurchaseCredits || parsedCreditAmount < 10}
             onClick={async () => {
               if (!onPurchaseCredits) return;
@@ -277,8 +275,7 @@ export function CreditsTopUpPopover({
               : creditAsset === "SOL"
                 ? `Pay ${estimatedCreditSol} SOL`
                 : `Pay $${estimatedCreditUsd.toFixed(2)} ${creditAsset}`}
-          </button>
-        </MetalFx>
+        </button>
       </div>
     </div>
   );

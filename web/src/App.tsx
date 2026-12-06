@@ -7,28 +7,24 @@ import {
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import { Navbar } from "./components/layout/Navbar";
-import { Drawer } from "./components/ui/Drawer";
 import { ToastViewport } from "./components/ui/ToastViewport";
 import { RpcStatusBar } from "./components/RpcStatusBar";
 import { ResizeHandle } from "./components/ui/ResizeHandle";
 import { Group, Panel, useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { AnchorProvider, Wallet } from "@anchor-lang/core";
-import { PmAmmClient } from "@pm-amm/sdk";
+import type { Wallet } from "@anchor-lang/core";
 import { SOLANA_RPC_URL, PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID } from "./config";
 import { usePollarAuth } from "./components/layout/PollarAuthBridge";
 import { LeftSidebar } from "./components/layout/LeftSidebar";
 import { LeftSidebarSkeleton } from "./components/layout/LeftSidebar.skeleton";
-import { AgentDetailPanel } from "./components/agents/AgentDetailPanel";
-import { AgentDetailPanelSkeleton } from "./components/agents/AgentDetailPanel.skeleton";
 import { MainViewport, useAppRouter } from "./router";
 import { useAppStore } from "./store/useAppStore";
 import {
   buildOnChainTradingAccount,
   clearTradingKeypair,
-  ensureTradingKeypair,
   fetchOnChainPermit,
   fetchOnChainWalletBalances,
   getTradingKeypair,
+  touchTradingSession,
 } from "./lib/tradingAccount";
 import {
   buildOpenDriftPerpTx,
@@ -37,7 +33,6 @@ import {
   type SupportedPerpAsset,
 } from "./lib/velocity-perps";
 import { decodeMarketName, fetchAllPmAmmMarkets, marketState, quoteSwap } from "./lib/predictive";
-import { buildRegisterHedgePolicyTx } from "./lib/trea-hedge";
 import { recordOrderHistory } from "./lib/supabase";
 
 import {
@@ -58,12 +53,6 @@ import {
   CronTickLog,
 } from "./types";
 import { API_BASE, SPL_MINTS, PROGRAM_ID } from "./config";
-import {
-  formatStrategyActionLabel,
-  formatStrategyVenueLabel,
-  mapBackendTrade,
-  mapStrategyToAgent,
-} from "./lib/strategy-mapper";
 import { makeWelcomeMsg, useChatSessions } from "./hooks/useChatSessions";
 import {
   callMcpTool,
@@ -145,12 +134,6 @@ export function App() {
     setLoading,
     setIsRunning,
   } = useAppStore();
-  const [drawerState, setDrawerState] = useState<{
-    agent: AgentItem;
-    messageId?: string;
-    draftStatus?: "pending" | "confirmed" | "cancelled";
-    strategyPreview?: StrategyPreview;
-  } | null>(null);
   const [prompt, setPrompt] = useState("");
   const toastTimerRef = useRef<number | null>(null);
 
@@ -181,7 +164,7 @@ export function App() {
     try {
       const records = await fetchPaperTrades(strategyId);
       if (Array.isArray(records)) {
-        setPaperTrades(records.map(mapBackendTrade));
+        setPaperTrades(records as PaperTrade[]);
       }
     } catch {
       // Keep existing trades if offline
@@ -241,21 +224,12 @@ export function App() {
           setPermitActive(Boolean(permitData.exists && permitData.isActive));
         }
 
-        if (Array.isArray(strats)) {
-          const liveAgents = strats.map((s, idx) => mapStrategyToAgent(s, idx));
-          const treasolList = liveAgents.filter((a) => a.category !== "community");
-          const communityList = liveAgents.filter((a) => a.category === "community");
-          setTreasolAgents(treasolList);
-          setCommunityAgents(communityList);
-          if (liveAgents.length > 0) {
-            setSelectedAgent(treasolList[0] || liveAgents[0]);
-            fetchPaperTradesForStrategy((treasolList[0] || liveAgents[0]).id);
-            fetchCronLogsForStrategy((treasolList[0] || liveAgents[0]).id);
-          } else {
-            setSelectedAgent(null);
-            setPaperTrades([]);
-            setDrawerCronLogs([]);
-          }
+        if (Array.isArray(strats) && strats.length > 0 && strats[0]?.id) {
+          fetchPaperTradesForStrategy(strats[0].id);
+          fetchCronLogsForStrategy(strats[0].id);
+        } else {
+          setPaperTrades([]);
+          setDrawerCronLogs([]);
         }
 
         try {
@@ -321,27 +295,10 @@ export function App() {
           );
         setTreasolAgents(patchStatus);
         setCommunityAgents(patchStatus);
-        setDrawerState((prev) =>
-          prev && prev.agent.id === data.strategyId
-            ? {
-              ...prev,
-              agent: {
-                ...prev.agent,
-                cronStatus: data.status,
-                nextRunAt: data.nextRunAt,
-                executionCount: data.executionCount ?? prev.agent.executionCount,
-              },
-            }
-            : prev
-        );
         if (data.status === "failed" || data.status === "completed") {
           setIsRunning(false);
         } else if (data.status === "active" || data.status === "executing") {
           setIsRunning(true);
-        }
-        if (drawerState?.agent?.id === data.strategyId) {
-          fetchCronLogsForStrategy(data.strategyId);
-          fetchPaperTradesForStrategy(data.strategyId);
         }
         if (data.status === "active" || data.status === "completed" || data.status === "failed") {
           if (walletAddress) refreshAgentWallet(walletAddress);
@@ -363,10 +320,6 @@ export function App() {
         if (notif.status === "executed" && walletAddress) {
           refreshAgentWallet(walletAddress);
         }
-        if (drawerState?.agent?.id === notif.strategyId) {
-          fetchCronLogsForStrategy(notif.strategyId);
-          fetchPaperTradesForStrategy(notif.strategyId);
-        }
       } catch { }
     };
 
@@ -378,7 +331,7 @@ export function App() {
       source.removeEventListener("notification", onNotification);
       source.close();
     };
-  }, [connected, walletAddress, drawerState?.agent?.id]);
+  }, [connected, walletAddress]);
 
   const handleMarkAllNotificationsRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -570,8 +523,12 @@ export function App() {
         action.tool === "execute_cross_market_hedge" ||
         action.tool === "execute_pm_amm_swap"
       ) {
-        const tradingKp = await ensureTradingKeypair(walletAddress, signMessage);
-        useAppStore.getState().bumpSessionVersion();
+        const tradingKp = getTradingKeypair(walletAddress);
+        if (!tradingKp) {
+          useAppStore.getState().setEstablishModalOpen(true);
+          throw new Error("Trading session locked. Sign once in 'Establish Connection' and retry.");
+        }
+        touchTradingSession(walletAddress);
         const clusterParam = "mainnet-beta";
         const tradingWallet: Wallet = {
           publicKey: tradingKp.publicKey,
@@ -589,6 +546,13 @@ export function App() {
             return txs;
           },
         };
+        const [{ AnchorProvider }, { PmAmmClient }, { executePmAmmSwapWithKeypair }, { buildRegisterHedgePolicyTx }] =
+          await Promise.all([
+            import("@anchor-lang/core"),
+            import("@pm-amm/sdk"),
+            import("./lib/pmAmmExec"),
+            import("./lib/trea-hedge"),
+          ]);
         const pmClient = PmAmmClient.fromProvider(
           new AnchorProvider(connection, tradingWallet, { commitment: "confirmed" }),
           new PublicKey(PM_AMM_PROGRAM_ID),
@@ -608,7 +572,15 @@ export function App() {
           if (!found) throw new Error("pm-AMM market not found on-chain.");
           const dir = outcome === "yes" ? "usdcToYes" : "usdcToNo";
           const q = quoteSwap(found.account, dir, rawIn);
-          finalSig = await pmClient.send.swap(marketPk, dir, rawIn, Math.floor(q.out * 0.95));
+          finalSig = await executePmAmmSwapWithKeypair({
+            connection,
+            signer: tradingKp,
+            market: marketPk,
+            marketAccount: found.account,
+            direction: dir,
+            amountInRaw: rawIn,
+            minOutputRaw: Math.floor(q.out * 0.95),
+          });
         } else {
           const asset = (String(action.args.asset || "SOL").toUpperCase() as SupportedPerpAsset);
           const side = action.args.side === "short" ? "short" : "long";
@@ -681,7 +653,15 @@ export function App() {
               const dir = outcome === "yes" ? "usdcToYes" : "usdcToNo";
               const rawIn = Math.round(hedgeAmountMusdc * 1_000_000);
               const q = quoteSwap(found.account, dir, rawIn);
-              finalSig = await pmClient.send.swap(marketPk, dir, rawIn, Math.floor(q.out * 0.95));
+              finalSig = await executePmAmmSwapWithKeypair({
+                connection,
+                signer: tradingKp,
+                market: marketPk,
+                marketAccount: found.account,
+                direction: dir,
+                amountInRaw: rawIn,
+                minOutputRaw: Math.floor(q.out * 0.95),
+              });
 
               const policyBuilt = await buildRegisterHedgePolicyTx({
                 connection,
@@ -886,6 +866,10 @@ export function App() {
         signTransaction: async <T,>(tx: T) => tx,
         signAllTransactions: async <T,>(txs: T[]) => txs,
       };
+      const [{ AnchorProvider }, { PmAmmClient }] = await Promise.all([
+        import("@anchor-lang/core"),
+        import("@pm-amm/sdk"),
+      ]);
       const pmClient = PmAmmClient.fromProvider(
         new AnchorProvider(connection, tradingWallet, { commitment: "confirmed" }),
         new PublicKey(PM_AMM_PROGRAM_ID),
@@ -997,8 +981,8 @@ export function App() {
           exitTrigger: exitTrigger
             ? `${exitTrigger.targetAsset} ${exitTrigger.type.replace(/_/g, " ")} ${exitTrigger.operator} ${exitTrigger.value}${exitTrigger.type === "funding_rate" ? "%" : " USD"}`
             : undefined,
-          action: formatStrategyActionLabel(action, "PERP LONG 50 USDC", false),
-          venue: formatStrategyVenueLabel(action, "Raydium DEX"),
+          action: action?.type ? `${String(action.type).toUpperCase()} ${action.amountUsd || 50} USDC` : "PERP LONG 50 USDC",
+          venue: action?.venue ? String(action.venue) : "Velocity Perps",
           leverage: `${action?.leverage || 1}x`,
           slippage: `${((action?.maxSlippageBps || 50) / 100).toFixed(2)}% cap`,
           dailyBudget: `$${strat.riskLimits?.maxDailyBudgetUsd || 500}`,
@@ -1039,14 +1023,10 @@ export function App() {
           : undefined,
         toolCalls: Array.isArray(data.toolCalls) ? data.toolCalls : undefined,
         provenance: confirmedToolProvenance || data.provenance,
+        artifact: data.artifact,
       };
 
       setMessages((prev) => [...prev, aiMsg]);
-
-      if (attachedPreview && !isDraftStrategy && attachedPreview.cronStatus === "active" && data.strategy) {
-        const autoAgent = mapStrategyToAgent(data.strategy, treasolAgents.length);
-        setTreasolAgents((prev) => [autoAgent, ...prev]);
-      }
 
       if (Array.isArray(data.toolCalls) && data.toolCalls.some((t: any) => t.category === "tx") && walletAddress) {
         refreshAgentWallet(walletAddress);
@@ -1077,179 +1057,9 @@ export function App() {
     ]);
   };
 
-  const buildAgentFromPreview = (stratPreview: StrategyPreview): AgentItem => {
-    if (stratPreview.rawStrategy) {
-      return mapStrategyToAgent(stratPreview.rawStrategy, treasolAgents.length);
-    }
-    return {
-      id: stratPreview.id,
-      title: "AI Custom Strategy",
-      description: stratPreview.trigger,
-      category: "treasol",
-      theme: "amber",
-      tokens: ["sol", "usdc"],
-      paperBalance: 2500,
-      returnUsd: 0,
-      returnPercent: 0,
-      thesis: stratPreview.exitTrigger
-        ? `${stratPreview.action} | Exit: ${stratPreview.exitTrigger}`
-        : stratPreview.action,
-      strategyParams: {
-        venue: stratPreview.venue,
-        trigger: stratPreview.trigger,
-        action: stratPreview.action,
-        leverage: stratPreview.leverage,
-        maxSlippage: stratPreview.slippage,
-        budget: stratPreview.dailyBudget,
-      },
-      sparklineData: [2000, 2050, 2100, 2200, 2350, 2500],
-    };
-  };
-
-  const handleOpenStrategyDrawer = (
-    stratPreview: StrategyPreview,
-    messageId: string,
-    status: "pending" | "confirmed" | "cancelled" = "pending"
-  ) => {
-    const existing = treasolAgents.find((a) => a.id === stratPreview.id);
-    const agentObj = existing || buildAgentFromPreview(stratPreview);
-    setSelectedAgent(agentObj);
-    fetchPaperTradesForStrategy(agentObj.id);
-    fetchCronLogsForStrategy(agentObj.id);
-    setDrawerState({
-      agent: agentObj,
-      messageId,
-      draftStatus: status,
-      strategyPreview: stratPreview,
-    });
-  };
-
-  const handleConfirmStrategy = async (messageId: string, stratPreview: StrategyPreview) => {
-    setLoading(true);
-    try {
-      let savedStrat = stratPreview.rawStrategy;
-      if (savedStrat) {
-        const json = await confirmStrategy({ strategy: savedStrat, activateCron: true });
-        if (json?.success && json.strategy) {
-          savedStrat = json.strategy;
-        }
-      }
-
-      const confirmedAgent = savedStrat
-        ? mapStrategyToAgent(savedStrat, treasolAgents.length)
-        : buildAgentFromPreview(stratPreview);
-
-      setTreasolAgents((prev) =>
-        prev.some((a) => a.id === confirmedAgent.id) ? prev : [confirmedAgent, ...prev]
-      );
-      setCommunityAgents((prev) =>
-        prev.some((a) => a.id === confirmedAgent.id) ? prev : [confirmedAgent, ...prev]
-      );
-      setSelectedAgent(confirmedAgent);
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === messageId
-            ? {
-              ...m,
-              strategyStatus: "confirmed" as const,
-              strategy: m.strategy
-                ? { ...m.strategy, cronStatus: "active" as const, rawStrategy: savedStrat }
-                : undefined,
-            }
-            : m
-        ),
-        {
-          id: `strat-confirm-${Date.now()}`,
-          sender: "treasol",
-          text: `Strategi **${confirmedAgent.title}** berhasil disimpan dan cronjob diaktifkan di **${confirmedAgent.strategyParams.venue}** (${confirmedAgent.strategyParams.trigger}).`,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        },
-      ]);
-      setDrawerState((prev) =>
-        prev && prev.messageId === messageId
-          ? { ...prev, agent: confirmedAgent, draftStatus: "confirmed" }
-          : prev
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCancelStrategy = (messageId: string) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, strategyStatus: "cancelled" } : m))
-    );
-    setDrawerState((prev) => (prev && prev.messageId === messageId ? null : prev));
-  };
-
-  const handleDeployFromChat = async (stratPreview: StrategyPreview) => {
-    let targetAgent = treasolAgents.find((a) => a.id === stratPreview.id);
-    if (!targetAgent) {
-      targetAgent = buildAgentFromPreview(stratPreview);
-      setTreasolAgents((prev) => [targetAgent!, ...prev]);
-    }
-    setSelectedAgent(targetAgent);
-    await handleStartAgent(targetAgent);
-  };
-
   const handleSelectShortcut = (shortcut: PromptShortcut) => {
     setPrompt(shortcut.prompt);
     handleSendMessage(shortcut.prompt);
-  };
-
-  const handleParsePrompt = (p?: string) => {
-    handleSendMessage(p || prompt);
-  };
-
-  const handleStartAgent = async (agent: AgentItem) => {
-    if (isRunning) {
-      setIsRunning(false);
-      await stopStrategyCron(agent.id);
-      await fetchCronLogsForStrategy(agent.id);
-      return;
-    }
-
-    setIsRunning(true);
-
-    try {
-      const startBody = JSON.stringify({ walletAddress });
-      await startStrategyCron(agent.id, 60);
-      const tickData = await tickStrategyCron(agent.id, executionMode === "auto");
-      if (tickData) {
-        const log: CronTickLog | undefined = tickData.log;
-        if (log && (log.status === "failed" || log.error)) {
-          setIsRunning(false);
-        } else if (log?.status === "executed" && walletAddress) {
-          refreshAgentWallet(walletAddress);
-        }
-        if (tickData.strategy) {
-          const updatedStrat = mapStrategyToAgent(tickData.strategy, 0);
-          const mergeStrat = (prev: AgentItem[]) =>
-            prev.map((a) => (a.id === agent.id ? { ...a, ...updatedStrat, theme: a.theme } : a));
-          setTreasolAgents(mergeStrat);
-          setCommunityAgents(mergeStrat);
-          setDrawerState((prev) =>
-            prev && prev.agent.id === agent.id
-              ? { ...prev, agent: { ...prev.agent, ...updatedStrat, theme: prev.agent.theme } }
-              : prev
-          );
-        }
-        await Promise.all([
-          fetchPaperTradesForStrategy(agent.id),
-          fetchCronLogsForStrategy(agent.id),
-        ]);
-        return;
-      }
-    } catch {
-      setIsRunning(false);
-    }
-  };
-
-  const handleSelectAgent = (agent: AgentItem) => {
-    setSelectedAgent(agent);
-    fetchPaperTradesForStrategy(agent.id);
-    fetchCronLogsForStrategy(agent.id);
-    setDrawerState({ agent, draftStatus: "confirmed" });
   };
 
   return (
@@ -1288,12 +1098,6 @@ export function App() {
               loading={loading}
               messages={messages}
               onClearChat={handleClearChat}
-              onDeployStrategy={handleDeployFromChat}
-              onOpenStrategyDrawer={handleOpenStrategyDrawer}
-              onConfirmStrategy={handleConfirmStrategy}
-              onCancelStrategy={handleCancelStrategy}
-              onApproveAction={handleApprovePendingAction}
-              onCancelAction={handleCancelPendingAction}
               executionMode={executionMode}
               onChangeExecutionMode={handleChangeExecutionMode}
               selectedModel={selectedModel}
@@ -1352,15 +1156,6 @@ export function App() {
                   onSaveSecuritySettings={handleSaveSecuritySettings}
                   onRevokeSecurity={handleRevokeSecurity}
                   securitySaving={securitySaving}
-                  loadingAgents={loadingAgents}
-                  treasolAgents={treasolAgents}
-                  communityAgents={communityAgents}
-                  selectedAgent={selectedAgent}
-                  onSelectAgent={handleSelectAgent}
-                  onBuildYourOwnClick={() => {
-                    setPrompt("Build custom agent:");
-                    handleParsePrompt("Build custom agent:");
-                  }}
                 />
               </main>
             </div>
@@ -1376,7 +1171,7 @@ export function App() {
             }}
             title="Open AI Chat"
             aria-label="Open AI Chat"
-            className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border border-[#50d2c1]/40 bg-slate-950/90 px-3.5 py-2 text-xs font-semibold text-[#50d2c1] shadow-lg backdrop-blur-md transition-colors hover:border-[#50d2c1] hover:bg-slate-900 cursor-pointer"
+            className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border border-mint/40 bg-surface/90 px-3.5 py-2 text-xs font-semibold text-mint shadow-lg backdrop-blur-md transition-colors hover:border-mint hover:bg-hover cursor-pointer"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -1384,30 +1179,6 @@ export function App() {
             <span>AI Chat</span>
           </button>
         )}
-
-        <Drawer open={Boolean(drawerState)} onClose={() => setDrawerState(null)} side="right">
-          {drawerState && (
-            <AgentDetailPanel
-              agent={drawerState.agent}
-              onClose={() => setDrawerState(null)}
-              onStartAgent={handleStartAgent}
-              isRunning={isRunning}
-              paperTrades={paperTrades}
-              cronLogs={drawerCronLogs}
-              draftStatus={drawerState.draftStatus}
-              onConfirmDraft={
-                drawerState.messageId && drawerState.strategyPreview
-                  ? () => handleConfirmStrategy(drawerState.messageId!, drawerState.strategyPreview!)
-                  : undefined
-              }
-              onCancelDraft={
-                drawerState.messageId
-                  ? () => handleCancelStrategy(drawerState.messageId!)
-                  : undefined
-              }
-            />
-          )}
-        </Drawer>
       </div>
 
         <RpcStatusBar />

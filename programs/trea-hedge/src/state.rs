@@ -53,3 +53,59 @@ pub struct HedgePolicy {
 impl HedgePolicy {
     pub const LEN: usize = 8 + 32 + 32 + 32 + 32 + 2 + 1 + 1 + 8 + 8 + 8 + 8 + 1;
 }
+
+#[account]
+pub struct LpVault {
+    pub admin_authority: Pubkey,
+    pub keeper_authority: Pubkey,
+    pub collateral_mint: Pubkey,
+    pub vault_usdc: Pubkey,
+    pub total_shares: u128,
+    pub idle_usdc: u64,
+    pub allocated_usdc: u64,
+    pub realized_pnl: i64,
+    pub max_allocation_per_market_bps: u16,
+    pub min_idle_buffer_bps: u16,
+    pub min_seconds_to_expiry: i64,
+    pub alloc_cooldown_secs: i64,
+    pub paused: bool,
+    pub bump: u8,
+}
+
+impl LpVault {
+    pub const LEN: usize = 8 + 32 * 4 + 16 + 8 + 8 + 8 + 2 + 2 + 8 + 8 + 1 + 1;
+
+    pub fn total_assets(&self) -> Result<u64> {
+        self.idle_usdc
+            .checked_add(self.allocated_usdc)
+            .ok_or_else(|| error!(crate::errors::ResolverError::MathOverflow))
+    }
+}
+
+#[account]
+pub struct VaultDepositor {
+    pub vault: Pubkey,
+    pub owner: Pubkey,
+    pub shares: u128,
+    pub deposited_usdc: u64,
+    pub last_deposit_ts: i64,
+    pub bump: u8,
+}
+
+impl VaultDepositor {
+    pub const LEN: usize = 8 + 32 + 32 + 16 + 8 + 8 + 1;
+}
+
+#[account]
+pub struct VaultMarketAllocation {
+    pub vault: Pubkey,
+    pub market: Pubkey,
+    pub principal_usdc: u64,
+    pub last_action_ts: i64,
+    pub active: bool,
+    pub bump: u8,
+}
+
+impl VaultMarketAllocation {
+    pub const LEN: usize = 8 + 32 + 32 + 8 + 8 + 1 + 1;
+}

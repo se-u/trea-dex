@@ -67,19 +67,19 @@ export function OutcomeProbabilityChart({
                   y1={y}
                   x2={600}
                   y2={y}
-                  stroke="#1e2f33"
+                  stroke="var(--border-subtle)"
                   strokeDasharray="2 4"
                 />
-                <text x={604} y={y + 3} fill="#7d9296" fontSize="9" fontFamily="monospace">
+                <text x={604} y={y + 3} fill="var(--text-muted)" fontSize="9" fontFamily="monospace">
                   {pct}%
                 </text>
               </g>
             );
           })}
-          <path d={toPath(yesSeries)} fill="none" stroke="#50d2c1" strokeWidth="2" />
-          <path d={toPath(noSeries)} fill="none" stroke="#ed7088" strokeWidth="2" />
-          <circle cx={600} cy={lastYesY} r={3.5} fill="#50d2c1" />
-          <circle cx={600} cy={lastNoY} r={3.5} fill="#ed7088" />
+          <path d={toPath(yesSeries)} fill="none" stroke="var(--color-long)" strokeWidth="2" />
+          <path d={toPath(noSeries)} fill="none" stroke="var(--color-short)" strokeWidth="2" />
+          <circle cx={600} cy={lastYesY} r={3.5} fill="var(--color-long)" />
+          <circle cx={600} cy={lastNoY} r={3.5} fill="var(--color-short)" />
         </svg>
       </div>
 

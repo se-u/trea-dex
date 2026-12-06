@@ -1,11 +1,20 @@
 export const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 
-// Existing strategy-permit program (trea_core)
-export const PROGRAM_ID = "E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE";
+// Deployed program ids. Each one must be executable on the cluster the RPC preset
+// points at, otherwise the runtime rejects the tx with InvalidProgramForExecution
+// ("This program may not be used for executing instructions") and returns no logs.
+
+// trea_core (permit + vault + conditional orders). Declared in
+// programs/trea-core/src/lib.rs, present on devnet and mainnet.
+export const PROGRAM_ID = "AbnSM5AnHMmLEymv2KbEYWK8VVSZUouDnSVVpKhnLUWe";
 export const VELOCITY_PROGRAM_ID = "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P";
-// New Liquidation-Hedged Perps + $PREDICT pm-AMM constants
+// pm-AMM curve. Found on mainnet and devnet.
 export const PM_AMM_PROGRAM_ID = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 export const PM_AMM_COLLATERAL_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+// trea_hedge (market rules, hedge policies, zkTLS resolver). Declared in
+// programs/trea-hedge/src/lib.rs. Absent from mainnet and devnet as of writing,
+// so create-market only simulates on a cluster where trea_hedge is deployed
+// (local Surfpool does have it).
 export const PERP_PM_RESOLVER_PROGRAM_ID = "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y";
 export const RECLAIM_ORG_ID = "1c327249-574c-43f6-ba52-b60045c18957";
 export const RECLAIM_WITNESS_ADDRESS = "0x244897572368eadf65bfbc5aec98d8e5443a9072";
@@ -42,10 +51,15 @@ export function getActiveRpcPreset(): RpcPreset {
     if (match) return match;
   }
   if (import.meta.env?.VITE_SOLANA_RPC_URL) {
+    const envUrl = import.meta.env.VITE_SOLANA_RPC_URL;
+    // When the env value is one of the presets, return the preset so the RPC
+    // switcher still has a matching option instead of an unmapped "env" id.
+    const samePreset = RPC_PRESETS.find((p) => p.rpcUrl === envUrl);
+    if (samePreset) return samePreset;
     return {
       id: "env",
       label: "Custom Env",
-      rpcUrl: import.meta.env.VITE_SOLANA_RPC_URL,
+      rpcUrl: envUrl,
       wsUrl: import.meta.env?.VITE_SOLANA_WS_URL || "ws://127.0.0.1:8900",
     };
   }

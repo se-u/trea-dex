@@ -3,8 +3,17 @@ use anchor_lang::prelude::*;
 pub const MARKET_RULE_SEED: &[u8] = b"market_rule";
 pub const AUTHORITY_SEED: &[u8] = b"authority";
 pub const HEDGE_POLICY_SEED: &[u8] = b"hedge_policy";
+pub const LP_VAULT_SEED: &[u8] = b"lp_vault";
+pub const LP_SIGNER_SEED: &[u8] = b"lp_signer";
+pub const VAULT_DEPOSITOR_SEED: &[u8] = b"vault_depositor";
+pub const VAULT_ALLOC_SEED: &[u8] = b"vault_alloc";
 
 pub const PM_AMM_PROGRAM_ID: Pubkey = pubkey!("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
+pub const SPL_TOKEN_PROGRAM_ID: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+
+pub const VIRTUAL_SHARES_OFFSET: u128 = 1_000;
+pub const VIRTUAL_ASSETS_OFFSET: u128 = 1_000;
+pub const DEPOSIT_WITHDRAW_COOLDOWN_SECS: i64 = 60;
 
 pub const VELOCITY_SOL_ORACLE: Pubkey = pubkey!("2k3UHX6ehRFzx5fTVvbL6FwXhMjkucjJDL9MuVKLo8TV");
 pub const VELOCITY_BTC_ORACLE: Pubkey = pubkey!("J7Fp8iTKuKdCM7PnzqHXTdTo5Jr7ykAmiDyvpz58GJGZ");

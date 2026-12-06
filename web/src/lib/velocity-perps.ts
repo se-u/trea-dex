@@ -33,6 +33,21 @@ const INIT_USER_DISC = Buffer.from([111, 17, 185, 250, 60, 122, 38, 254]);
 const DEPOSIT_DISC = Buffer.from([242, 35, 198, 137, 82, 225, 242, 182]);
 const WITHDRAW_DISC = Buffer.from([183, 18, 70, 156, 148, 109, 161, 34]);
 const PLACE_PERP_ORDER_DISC = Buffer.from([69, 161, 93, 202, 120, 126, 76, 185]);
+
+const VELOCITY_PYTH_LAZER_ORACLES: Partial<Record<SupportedPerpAsset, PublicKey>> = {
+  SOL: new PublicKey("2k3UHX6ehRFzx5fTVvbL6FwXhMjkucjJDL9MuVKLo8TV"),
+  BTC: new PublicKey("J7Fp8iTKuKdCM7PnzqHXTdTo5Jr7ykAmiDyvpz58GJGZ"),
+  ETH: new PublicKey("6wQ5RiQ7usJ3TqYZSiuAPZHrVCeSWNrvace84khDKEmH"),
+};
+
+function deriveVelocityUserPda(programId: PublicKey, authority: PublicKey, subAccountId = 0): PublicKey {
+  const subIdBuf = Buffer.alloc(2);
+  subIdBuf.writeUInt16LE(subAccountId, 0);
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("user"), authority.toBuffer(), subIdBuf],
+    programId
+  )[0];
+}
 const PLACE_AND_TAKE_PERP_ORDER_DISC = Buffer.from([213, 51, 1, 187, 108, 220, 230, 224]);
 const CANCEL_ORDER_DISC = Buffer.from([95, 129, 237, 240, 8, 49, 223, 132]);
 const FILL_PERP_ORDER_DISC = Buffer.from([13, 188, 248, 103, 134, 217, 106, 240]);
@@ -259,8 +274,7 @@ export async function fetchVelocityOrderHistory(
   connection: Connection,
   walletPubkey: PublicKey
 ): Promise<OrderHistoryItem[]> {
-  const { getUserAccountPublicKeySync } = await import("@velocity-exchange/sdk");
-  const userPda = getUserAccountPublicKeySync(DRIFT_PROGRAM_ID, walletPubkey, 0);
+  const userPda = deriveVelocityUserPda(DRIFT_PROGRAM_ID, walletPubkey, 0);
   const info = await connection.getAccountInfo(userPda);
   if (!info?.data) return [];
 
@@ -316,9 +330,8 @@ export async function fetchVelocityUserPerps(
   walletPubkey: PublicKey,
   subAccountIds: number[] = [0, 1]
 ): Promise<ActivePerpItem[]> {
-  const { getUserAccountPublicKeySync } = await import("@velocity-exchange/sdk");
   const programId = DRIFT_PROGRAM_ID;
-  const userPdas = subAccountIds.map((subId) => getUserAccountPublicKeySync(programId, walletPubkey, subId));
+  const userPdas = subAccountIds.map((subId) => deriveVelocityUserPda(programId, walletPubkey, subId));
   const infos = await connection.getMultipleAccountsInfo(userPdas);
   const out: ActivePerpItem[] = [];
   for (let i = 0; i < infos.length; i++) {
@@ -353,9 +366,8 @@ export async function fetchVelocityDepositedUsdt(
   walletPubkey: PublicKey,
   subAccountIds: number[] = [0, 1]
 ): Promise<number> {
-  const { getUserAccountPublicKeySync } = await import("@velocity-exchange/sdk");
   const userPdas = subAccountIds.map((subId) =>
-    getUserAccountPublicKeySync(DRIFT_PROGRAM_ID, walletPubkey, subId)
+    deriveVelocityUserPda(DRIFT_PROGRAM_ID, walletPubkey, subId)
   );
   const infos = await connection.getMultipleAccountsInfo(userPdas);
   let totalUsdt = 0;
@@ -585,6 +597,7 @@ export async function buildOpenDriftPerpTx(params: {
   limitPriceUsd?: number;
   reduceOnly?: boolean;
   postOnly?: 0 | 1 | 2 | 3;
+  usdtAtaBalanceRawOverride?: bigint;
 }): Promise<{ tx: Transaction; marketIndex: number; subAccountId: number; baseAssetAmount: string }> {
   const {
     PerpMarkets,
@@ -637,7 +650,12 @@ export async function buildOpenDriftPerpTx(params: {
     ? BigInt(Math.round(decodeVelocityUserUsdt(Buffer.from(userInfo.data)) * 1_000_000))
     : 0n;
   const shortfallRaw = desiredUsdtRaw > existingVelRaw ? desiredUsdtRaw - existingVelRaw : 0n;
-  const availUsdtRaw = usdtBalRes?.value?.amount ? BigInt(usdtBalRes.value.amount) : shortfallRaw;
+  const availUsdtRaw =
+    params.usdtAtaBalanceRawOverride !== undefined
+      ? params.usdtAtaBalanceRawOverride
+      : usdtBalRes?.value?.amount
+        ? BigInt(usdtBalRes.value.amount)
+        : shortfallRaw;
   const depositUsdtRaw = availUsdtRaw < shortfallRaw ? availUsdtRaw : shortfallRaw;
 
   if (!userInfo && depositUsdtRaw <= 0n) {
@@ -906,6 +924,17 @@ export async function fetchVelocityOraclePrice(
   connection: Connection,
   asset: SupportedPerpAsset
 ): Promise<number | null> {
+  const oraclePubkey = VELOCITY_PYTH_LAZER_ORACLES[asset];
+  if (oraclePubkey) {
+    const info = await connection.getAccountInfo(oraclePubkey);
+    if (!info?.data || info.data.length < 36) return null;
+    const buf = Buffer.from(info.data);
+    const rawPrice = buf.readBigInt64LE(8);
+    const exponent = buf.readInt32LE(32);
+    const price = Number(rawPrice) * Math.pow(10, exponent);
+    return Number.isFinite(price) && price > 0 ? price : null;
+  }
+
   const { PerpMarkets, PythLazerClient } = await import("@velocity-exchange/sdk");
   const velEnv = getVelocityEnv();
   const market = PerpMarkets[velEnv].find(

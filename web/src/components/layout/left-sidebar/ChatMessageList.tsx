@@ -3,6 +3,7 @@ import { ThinkingOrb } from "thinking-orbs";
 import { ChevronDownIcon, CheckIcon, PlayIcon } from "../../ui/Icons";
 import { ChatMessage, StrategyPreview } from "../../../types";
 import { MessageMarkdown } from "./MessageMarkdown";
+import { DecisionArtifactCard } from "./DecisionArtifactCard";
 
 interface ChatMessageListProps {
   messages: ChatMessage[];
@@ -112,6 +113,10 @@ export function ChatMessageList({
               </span>
             </div>
 
+            {msg.sender === "treasol" && msg.artifact && (
+              <DecisionArtifactCard artifact={msg.artifact} />
+            )}
+
             {msg.sender === "treasol" && msg.provenance && (
               <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-card border border-border text-[10px] text-muted">
                 <span className="inline-flex items-center text-mint" aria-hidden="true">
@@ -176,7 +181,7 @@ export function ChatMessageList({
       {loading && (
         <div className="flex flex-col items-start">
           <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-card border border-border text-xs text-muted">
-            <ThinkingOrb state="solving" size={20} theme="dark" color="#e4e4e7" />
+            <ThinkingOrb state="solving" size={20} theme="dark" color="var(--text-primary)" />
             <span>Reasoning &amp; executing...</span>
           </div>
         </div>

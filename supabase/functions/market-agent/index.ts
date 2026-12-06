@@ -34,6 +34,7 @@ interface OnChainContext {
     resolved: boolean;
   }>;
   oraclePrices?: Record<string, number>;
+  fundingRates?: Record<string, number>;
   balances?: {
     sol?: number;
     mUsdc?: number;
@@ -41,60 +42,155 @@ interface OnChainContext {
   };
 }
 
-interface PendingAction {
-  id: string;
-  tool: "execute_perp_order" | "execute_cross_market_hedge" | "execute_pm_amm_swap";
-  args: Record<string, unknown>;
-  summary: string;
-  inputToken: string;
-  outputToken: string;
-  amountLabel: string;
-  slippageBps: number;
-  status: "pending";
-  shieldReport: {
-    riskLevel: "low" | "medium" | "high";
-    warnings: Array<{ code: string; severity: "info" | "warning" | "high"; message: string }>;
-    simulationSummary: {
-      simulated: boolean;
-      summary: string;
-      balanceChanges: string[];
-    };
-  };
+export interface TicketPrefill {
+  asset: "SOL" | "BTC" | "ETH";
+  side: "long" | "short";
+  leverage?: number;
+  collateralUsdc?: number;
+  hedgeAmountMusdc?: number;
+  pmMarketPubkey?: string;
 }
 
-function computeDeterministicHedgeQuote(params: {
+export type DecisionArtifact =
+  | {
+      type: "instrument_verdict";
+      title: string;
+      asset: string;
+      spotPriceUsd: number;
+      recommended: "perps" | "pm_amm" | "hybrid";
+      perps: {
+        roiPct: number;
+        feePct: number;
+        liquidationRisk: string;
+        summary: string;
+      };
+      pmAmm: {
+        roiPct: number;
+        feePct: number;
+        liquidationRisk: string;
+        summary: string;
+      };
+      prefill?: TicketPrefill;
+    }
+  | {
+      type: "hedge_payoff";
+      title: string;
+      asset: string;
+      spotPriceUsd: number;
+      leverage: number;
+      collateralUsdc: number;
+      hedgeStakeMusdc: number;
+      scenarios: Array<{
+        label: string;
+        priceMovePct: number;
+        targetPriceUsd: number;
+        unhedgedPnlUsd: number;
+        hedgedPnlUsd: number;
+      }>;
+      prefill?: TicketPrefill;
+    }
+  | {
+      type: "edge_finder";
+      title: string;
+      asset: string;
+      spotPriceUsd: number;
+      markets: Array<{
+        pubkey: string;
+        name: string;
+        strikeUsd: number | null;
+        distancePct: number | null;
+        yesOddsPct: number;
+        noOddsPct: number;
+        payoutMultiplier: number;
+        secondsLeft: number;
+      }>;
+      prefill?: TicketPrefill;
+    }
+  | {
+      type: "catalyst_matrix";
+      title: string;
+      events: Array<{
+        pubkey: string;
+        name: string;
+        expiryLabel: string;
+        yesOddsPct: number;
+        noOddsPct: number;
+        strategyOption: string;
+      }>;
+      prefill?: TicketPrefill;
+    };
+
+function extractStrikeFromName(name: string): number | null {
+  const m = name.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+  if (!m) return null;
+  const val = Number(m[1].replace(/,/g, ""));
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+function formatExpiryLabel(secondsLeft: number): string {
+  if (secondsLeft <= 0) return "Expired";
+  const hours = Math.floor(secondsLeft / 3600);
+  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  const mins = Math.floor((secondsLeft % 3600) / 60);
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+}
+
+function computeHedgeSimulation(params: {
   asset: "SOL" | "BTC" | "ETH";
   side: "long" | "short";
   entryPriceUsd: number;
   leverage: number;
   collateralUsdc: number;
+  hedgeStakeMusdc: number;
+  hedgeOdds: number;
 }) {
-  const lev = Math.max(1, Math.min(20, Number(params.leverage) || 1));
-  const collateralUsdc = Math.max(1, Number(params.collateralUsdc) || 10);
-  const entryPriceUsd = Math.max(0.01, Number(params.entryPriceUsd) || 100);
-  const notionalUsd = collateralUsdc * lev;
-  const maintenanceRatio = 0.03125;
+  const lev = Math.max(1, Math.min(20, Number(params.leverage) || 5));
+  const collateralUsdc = Math.max(1, Number(params.collateralUsdc) || 50);
+  const entry = Math.max(0.01, Number(params.entryPriceUsd) || 150);
+  const hedgeStake = Math.max(0, Number(params.hedgeStakeMusdc) || 10);
+  const odds = Math.max(0.05, Math.min(0.95, Number(params.hedgeOdds) || 0.35));
+  const notional = collateralUsdc * lev;
+  const dir = params.side === "long" ? 1 : -1;
+  const dumpMove = params.side === "long" ? -0.2 : 0.2;
+  const pumpMove = params.side === "long" ? 0.2 : -0.2;
+  const hedgePayoutNet = hedgeStake * (1 / odds - 1) * 0.98;
 
-  const rawLiq =
-    params.side === "long"
-      ? entryPriceUsd * Math.max(0.01, 1 - 1 / lev + maintenanceRatio)
-      : entryPriceUsd * (1 + 1 / lev - maintenanceRatio);
+  const calcUnhedged = (move: number) => {
+    const raw = notional * dir * move;
+    return Math.round(Math.max(-collateralUsdc, raw) * 100) / 100;
+  };
 
-  const recommendedStrikeUsd =
-    params.side === "long"
-      ? Math.round(rawLiq * 1.02 * 100) / 100
-      : Math.round(rawLiq * 0.98 * 100) / 100;
+  const dumpUnhedged = calcUnhedged(dumpMove);
+  const sideUnhedged = 0;
+  const pumpUnhedged = calcUnhedged(pumpMove);
 
   return {
-    asset: params.asset,
-    side: params.side,
-    entryPriceUsd,
     leverage: lev,
     collateralUsdc,
-    notionalUsd: Math.round(notionalUsd * 100) / 100,
-    estimatedLiquidationPriceUsd: Math.round(rawLiq * 100) / 100,
-    recommendedStrikeUsd,
-    recommendedOutcome: params.side === "long" ? ("no" as const) : ("yes" as const),
+    hedgeStakeMusdc: hedgeStake,
+    scenarios: [
+      {
+        label: "Dump / Liq",
+        priceMovePct: Math.round(dumpMove * 100),
+        targetPriceUsd: Math.round(entry * (1 + dumpMove) * 100) / 100,
+        unhedgedPnlUsd: dumpUnhedged,
+        hedgedPnlUsd: Math.round((dumpUnhedged + hedgePayoutNet) * 100) / 100,
+      },
+      {
+        label: "Sideways",
+        priceMovePct: 0,
+        targetPriceUsd: Math.round(entry * 100) / 100,
+        unhedgedPnlUsd: sideUnhedged,
+        hedgedPnlUsd: Math.round((sideUnhedged - hedgeStake) * 100) / 100,
+      },
+      {
+        label: "Pump",
+        priceMovePct: Math.round(pumpMove * 100),
+        targetPriceUsd: Math.round(entry * (1 + pumpMove) * 100) / 100,
+        unhedgedPnlUsd: pumpUnhedged,
+        hedgedPnlUsd: Math.round((pumpUnhedged - hedgeStake) * 100) / 100,
+      },
+    ],
   };
 }
 
@@ -131,43 +227,46 @@ const GEMINI_TOOLS = [
   {
     functionDeclarations: [
       {
-        name: "compute_perp_hedge_quote",
+        name: "get_velocity_oracle_and_funding",
         description:
-          "Deterministically computes Velocity Perp notional, liquidation price, and matching $PREDICT pm-AMM hedge outcome/strike, and queues a PendingTradeAction for user approval.",
+          "Read-only lookup of Velocity Oracle spot price, funding rate, and open perp positions for SOL, BTC, or ETH.",
         parameters: {
           type: "OBJECT",
           properties: {
             asset: { type: "STRING", enum: ["SOL", "BTC", "ETH"] },
-            side: { type: "STRING", enum: ["long", "short"] },
-            leverage: { type: "NUMBER", description: "Leverage 1 to 20" },
-            collateralUsdc: { type: "NUMBER", description: "Margin collateral in USD" },
-            hedgeAmountMusdc: {
-              type: "NUMBER",
-              description: "Optional mUSDC stake for pm-AMM liquidation hedge (0 if no hedge)",
-            },
-            pmMarketPubkey: {
-              type: "STRING",
-              description: "Optional pm-AMM market pubkey from onChainContext.pmMarkets",
-            },
-            orderType: { type: "STRING", enum: ["market", "limit"] },
-            limitPriceUsd: { type: "NUMBER" },
           },
-          required: ["asset", "side", "leverage", "collateralUsdc"],
+          required: ["asset"],
         },
       },
       {
-        name: "prepare_pm_amm_swap",
+        name: "get_pm_amm_pools_snapshot",
         description:
-          "Prepares a standalone $PREDICT pm-AMM prediction market swap (YES or NO) using mUSDC.",
+          "Read-only lookup of active pm-AMM prediction pools, YES/NO implied odds, payout multipliers, and expiry.",
         parameters: {
           type: "OBJECT",
           properties: {
-            pmMarketPubkey: { type: "STRING" },
-            marketName: { type: "STRING" },
-            outcome: { type: "STRING", enum: ["yes", "no"] },
-            amountMusdc: { type: "NUMBER" },
+            assetFilter: { type: "STRING", description: "Optional asset filter (SOL, BTC, ETH)" },
           },
-          required: ["pmMarketPubkey", "outcome", "amountMusdc"],
+        },
+      },
+      {
+        name: "build_decision_artifact",
+        description:
+          "Builds a structured visual decision-support artifact (instrument_verdict, hedge_payoff, edge_finder, or catalyst_matrix) with optional PerpOrderTicket prefill parameters. Never executes any transaction.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            artifactType: {
+              type: "STRING",
+              enum: ["instrument_verdict", "hedge_payoff", "edge_finder", "catalyst_matrix"],
+            },
+            asset: { type: "STRING", enum: ["SOL", "BTC", "ETH"] },
+            side: { type: "STRING", enum: ["long", "short"] },
+            leverage: { type: "NUMBER" },
+            collateralUsdc: { type: "NUMBER" },
+            hedgeStakeMusdc: { type: "NUMBER" },
+          },
+          required: ["artifactType"],
         },
       },
       {
@@ -191,81 +290,190 @@ function resolveGeminiModel(requested?: string): string {
   return "gemini-2.5-flash";
 }
 
+function buildArtifactFromSnapshot(
+  artifactType: DecisionArtifact["type"],
+  params: {
+    asset: "SOL" | "BTC" | "ETH";
+    side: "long" | "short";
+    leverage: number;
+    collateralUsdc: number;
+    hedgeStakeMusdc: number;
+  },
+  ctx: OnChainContext
+): DecisionArtifact {
+  const spot =
+    ctx.oraclePrices?.[params.asset] ??
+    (params.asset === "BTC" ? 95000 : params.asset === "ETH" ? 3400 : 150);
+  const activeMarkets = (ctx.pmMarkets ?? []).filter((m) => !m.resolved);
+  const matchedMarket =
+    activeMarkets.find((m) => m.name.toUpperCase().includes(params.asset)) ?? activeMarkets[0];
+
+  if (artifactType === "instrument_verdict") {
+    const yesPrice = matchedMarket?.yesPrice ?? 0.48;
+    const pmRoi = Math.round(((1 / Math.max(0.05, yesPrice) - 1) * 100) * 10) / 10;
+    const perpRoi = Math.round(params.leverage * 15 * 10) / 10;
+    return {
+      type: "instrument_verdict",
+      title: `${params.asset} Perps vs PM-AMM Verdict`,
+      asset: params.asset,
+      spotPriceUsd: spot,
+      recommended: params.leverage >= 8 ? "hybrid" : "perps",
+      perps: {
+        roiPct: perpRoi,
+        feePct: 0.05,
+        liquidationRisk: `${params.leverage}x (~${Math.round((100 / params.leverage) * 10) / 10}% adverse move)`,
+        summary: `Linear ${params.side.toUpperCase()} exposure with continuous funding.`,
+      },
+      pmAmm: {
+        roiPct: pmRoi,
+        feePct: 2.0,
+        liquidationRisk: "Zero liquidation (capped at stake)",
+        summary: matchedMarket
+          ? `Binary payout on ${matchedMarket.name}`
+          : "Fixed-loss convex payoff until expiry.",
+      },
+      prefill: {
+        asset: params.asset,
+        side: params.side,
+        leverage: params.leverage,
+        collateralUsdc: params.collateralUsdc,
+        hedgeAmountMusdc: params.hedgeStakeMusdc,
+        pmMarketPubkey: matchedMarket?.pubkey,
+      },
+    };
+  }
+
+  if (artifactType === "hedge_payoff") {
+    const hedgeOdds =
+      params.side === "long"
+        ? (matchedMarket?.noPrice ?? 0.35)
+        : (matchedMarket?.yesPrice ?? 0.35);
+    const sim = computeHedgeSimulation({
+      asset: params.asset,
+      side: params.side,
+      entryPriceUsd: spot,
+      leverage: params.leverage,
+      collateralUsdc: params.collateralUsdc,
+      hedgeStakeMusdc: params.hedgeStakeMusdc,
+      hedgeOdds,
+    });
+    return {
+      type: "hedge_payoff",
+      title: `${params.asset} ${params.side.toUpperCase()} ${params.leverage}x Hedge Payoff`,
+      asset: params.asset,
+      spotPriceUsd: spot,
+      leverage: sim.leverage,
+      collateralUsdc: sim.collateralUsdc,
+      hedgeStakeMusdc: sim.hedgeStakeMusdc,
+      scenarios: sim.scenarios,
+      prefill: {
+        asset: params.asset,
+        side: params.side,
+        leverage: sim.leverage,
+        collateralUsdc: sim.collateralUsdc,
+        hedgeAmountMusdc: sim.hedgeStakeMusdc,
+        pmMarketPubkey: matchedMarket?.pubkey,
+      },
+    };
+  }
+
+  if (artifactType === "edge_finder") {
+    return {
+      type: "edge_finder",
+      title: `${params.asset} PM-AMM Edge Finder`,
+      asset: params.asset,
+      spotPriceUsd: spot,
+      markets: activeMarkets.slice(0, 4).map((m) => {
+        const strike = extractStrikeFromName(m.name);
+        const distancePct =
+          strike && spot > 0 ? Math.round(((strike - spot) / spot) * 1000) / 10 : null;
+        const yesOddsPct = Math.round(m.yesPrice * 1000) / 10;
+        const noOddsPct = Math.round(m.noPrice * 1000) / 10;
+        const bestSidePrice = Math.min(Math.max(0.05, m.yesPrice), Math.max(0.05, m.noPrice));
+        return {
+          pubkey: m.pubkey,
+          name: m.name,
+          strikeUsd: strike,
+          distancePct,
+          yesOddsPct,
+          noOddsPct,
+          payoutMultiplier: Math.round((1 / bestSidePrice) * 100) / 100,
+          secondsLeft: m.secondsLeft,
+        };
+      }),
+      prefill: {
+        asset: params.asset,
+        side: params.side,
+        leverage: params.leverage,
+        collateralUsdc: params.collateralUsdc,
+        hedgeAmountMusdc: params.hedgeStakeMusdc,
+        pmMarketPubkey: matchedMarket?.pubkey,
+      },
+    };
+  }
+
+  return {
+    type: "catalyst_matrix",
+    title: "Active Catalyst & Volatility Matrix",
+    events: activeMarkets.slice(0, 4).map((m) => ({
+      pubkey: m.pubkey,
+      name: m.name,
+      expiryLabel: formatExpiryLabel(m.secondsLeft),
+      yesOddsPct: Math.round(m.yesPrice * 1000) / 10,
+      noOddsPct: Math.round(m.noPrice * 1000) / 10,
+      strategyOption:
+        m.yesPrice > 0.65
+          ? "Fade crowded YES or hedge long perp"
+          : m.yesPrice < 0.35
+            ? "Asymmetric YES tail-hedge"
+            : "Straddle / Perp + opposite PM shield",
+    })),
+    prefill: {
+      asset: params.asset,
+      side: params.side,
+      leverage: params.leverage,
+      collateralUsdc: params.collateralUsdc,
+      hedgeAmountMusdc: params.hedgeStakeMusdc,
+      pmMarketPubkey: matchedMarket?.pubkey,
+    },
+  };
+}
+
 function runDeterministicFallback(
   message: string,
   ctx: OnChainContext
-): { reply: string; pendingActions: PendingAction[] } | null {
+): { reply: string; artifact: DecisionArtifact } {
   const lower = message.toLowerCase();
-  const isShort = /\b(short|jual)\b/.test(lower);
-  const isLong = /\b(long|beli|buy)\b/.test(lower);
-  if (!isShort && !isLong) return null;
-
   const asset: "SOL" | "BTC" | "ETH" = /\bbtc\b/.test(lower)
     ? "BTC"
     : /\beth\b/.test(lower)
       ? "ETH"
       : "SOL";
-  const side: "long" | "short" = isShort ? "short" : "long";
+  const side: "long" | "short" = /\b(short|jual)\b/.test(lower) ? "short" : "long";
   const levMatch = lower.match(/(\d+(?:\.\d+)?)\s*x\b/);
   const leverage = levMatch ? Math.max(1, Math.min(20, Number(levMatch[1]))) : 5;
   const amtMatches = [...lower.matchAll(/\$?\s*(\d+(?:\.\d+)?)\s*(?:usdc|musdc|usd|dollar)?/g)];
-  const collateralUsdc = amtMatches[0] ? Math.max(1, Number(amtMatches[0][1])) : 25;
-  const hedgeMatch = lower.match(/hedge\s+\$?(\d+(?:\.\d+)?)/);
-  const hedgeAmountMusdc = hedgeMatch ? Number(hedgeMatch[1]) : 0;
+  const collateralUsdc = amtMatches[0] ? Math.max(10, Number(amtMatches[0][1])) : 50;
+  const hedgeStakeMusdc = 10;
 
-  const entryPriceUsd =
-    ctx.oraclePrices?.[asset] ?? (asset === "BTC" ? 95000 : asset === "ETH" ? 3400 : 150);
-  const quote = computeDeterministicHedgeQuote({
-    asset,
-    side,
-    entryPriceUsd,
-    leverage,
-    collateralUsdc,
-  });
+  let artifactType: DecisionArtifact["type"] = "hedge_payoff";
+  if (/\b(edge|odds|strike|pool|multiplier)\b/.test(lower)) {
+    artifactType = "edge_finder";
+  } else if (/\b(catalyst|event|news|volatil|expiry)\b/.test(lower)) {
+    artifactType = "catalyst_matrix";
+  } else if (/\b(vs|compare|banding|roi|verdict|perps or pm)\b/.test(lower)) {
+    artifactType = "instrument_verdict";
+  }
 
-  const market =
-    ctx.pmMarkets?.find((m) => !m.resolved && m.name.toUpperCase().includes(asset)) ??
-    ctx.pmMarkets?.find((m) => !m.resolved);
-  const withHedge = hedgeAmountMusdc > 0 && Boolean(market);
-  const tool = withHedge ? "execute_cross_market_hedge" : "execute_perp_order";
-
-  const action: PendingAction = {
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    tool,
-    args: {
-      ...quote,
-      hedgeAmountMusdc: withHedge ? hedgeAmountMusdc : 0,
-      pmMarketPubkey: withHedge ? market!.pubkey : undefined,
-      pmMarketName: withHedge ? market!.name : undefined,
-      orderType: "market",
-    },
-    summary: withHedge
-      ? `${side.toUpperCase()} ${asset} ${leverage}x ($${quote.notionalUsd}) + Hedge ${quote.recommendedOutcome.toUpperCase()} ($${hedgeAmountMusdc} mUSDC)`
-      : `${side.toUpperCase()} ${asset} ${leverage}x ($${quote.notionalUsd} notional)`,
-    inputToken: "USDC",
-    outputToken: `${asset}-PERP`,
-    amountLabel: `$${collateralUsdc} x ${leverage}x`,
-    slippageBps: 50,
-    status: "pending",
-    shieldReport: {
-      riskLevel: leverage >= 10 ? "high" : leverage >= 5 ? "medium" : "low",
-      warnings: [],
-      simulationSummary: {
-        simulated: false,
-        summary: `Est. Liq: $${quote.estimatedLiquidationPriceUsd} | Strike: $${quote.recommendedStrikeUsd}`,
-        balanceChanges: [
-          `-${collateralUsdc} USDC margin (${asset}-PERP ${leverage}x)`,
-          ...(withHedge
-            ? [`-${hedgeAmountMusdc} mUSDC -> ${quote.recommendedOutcome.toUpperCase()} (${market!.name})`]
-            : []),
-        ],
-      },
-    },
-  };
+  const artifact = buildArtifactFromSnapshot(
+    artifactType,
+    { asset, side, leverage, collateralUsdc, hedgeStakeMusdc },
+    ctx
+  );
 
   return {
-    reply: `Prepared **${action.summary}** at mark **$${entryPriceUsd.toFixed(2)}** (Est. Liq: **$${quote.estimatedLiquidationPriceUsd}**). Click **Approve & Execute** below to sign on-chain.`,
-    pendingActions: [action],
+    reply: `Decision analysis ready for **${asset}** (${artifactType.replace(/_/g, " ")}). Review the card below and click **Prefill Order Ticket** to load parameters into the trade ticket.`,
+    artifact,
   };
 }
 
@@ -291,28 +499,16 @@ Deno.serve(async (req) => {
     const nextId = () => `c${seq++}-${crypto.randomUUID().slice(0, 4)}`;
 
     if (isChatMode) {
-      const pendingActions: PendingAction[] = [];
       const toolCalls: Array<{ tool: string; args: unknown; result: unknown }> = [];
+      let artifact: DecisionArtifact | undefined = undefined;
 
       if (!geminiKey || body.model === "deterministic-mcp") {
         const fb = runDeterministicFallback(userMessage, onChainContext);
-        if (fb) {
-          return new Response(
-            JSON.stringify({
-              reply: fb.reply,
-              pendingActions: fb.pendingActions,
-              toolCalls: [{ tool: "deterministic_parser", args: { userMessage }, result: fb }],
-              citations,
-            }),
-            { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-          );
-        }
         return new Response(
           JSON.stringify({
-            reply:
-              "Offline/fallback mode active. Try a concrete command like `long SOL 5x $50 hedge $10` or configure `GEMINI_API_KEY` in Supabase.",
-            pendingActions: [],
-            toolCalls: [],
+            reply: fb.reply,
+            artifact: fb.artifact,
+            toolCalls: [{ tool: "deterministic_copilot", args: { userMessage }, result: fb.artifact }],
             citations,
           }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -320,9 +516,9 @@ Deno.serve(async (req) => {
       }
 
       const systemInstruction = [
-        "You are Treasol's Solana Velocity Perps & Time-Decaying pm-AMM Trading Agent.",
-        "NEVER guess liquidation prices, notional values, or hedge outcomes — ALWAYS call `compute_perp_hedge_quote` or `prepare_pm_amm_swap`.",
-        "Use `onChainContext` below for live user positions, balances, oracle prices, and active pm-AMM markets.",
+        "You are Treasol's Read-Only Decision-Support Visual Copilot for Solana Velocity Perps & Time-Decaying pm-AMM.",
+        "You NEVER execute transactions or queue pending approvals directly from chat.",
+        "Instead, analyze live Velocity Oracle prices, funding rates, and pm-AMM pool odds, then call `build_decision_artifact` to attach a visual card (`instrument_verdict`, `hedge_payoff`, `edge_finder`, or `catalyst_matrix`) with optional `prefill` parameters for the user's Order Ticket.",
         `User Main Wallet: ${walletAddress || "disconnected"} | Trading Account: ${tradingAddress || "none"}`,
         `On-Chain Snapshot: ${JSON.stringify(onChainContext).slice(0, 8000)}`,
       ].join("\n");
@@ -340,7 +536,7 @@ Deno.serve(async (req) => {
       ];
 
       const modelName = resolveGeminiModel(body.model);
-      let finalReply = "Ready.";
+      let finalReply = "Analysis ready.";
 
       for (let step = 0; step < 4; step++) {
         const gemRes = await fetch(
@@ -377,104 +573,35 @@ Deno.serve(async (req) => {
           const args = call.args ?? {};
           let result: unknown = {};
 
-          if (call.name === "compute_perp_hedge_quote") {
+          if (call.name === "get_velocity_oracle_and_funding") {
+            const asset = String(args.asset || "SOL").toUpperCase();
+            result = {
+              asset,
+              oraclePriceUsd: onChainContext.oraclePrices?.[asset] ?? null,
+              fundingRatePct: onChainContext.fundingRates?.[asset] ?? null,
+              openPositions: (onChainContext.perpPositions ?? []).filter(
+                (pos) => pos.asset.toUpperCase() === asset
+              ),
+            };
+          } else if (call.name === "get_pm_amm_pools_snapshot") {
+            const filter = args.assetFilter ? String(args.assetFilter).toUpperCase() : "";
+            const pools = (onChainContext.pmMarkets ?? []).filter(
+              (m) => !m.resolved && (!filter || m.name.toUpperCase().includes(filter))
+            );
+            result = { activePoolsCount: pools.length, pools: pools.slice(0, 8) };
+          } else if (call.name === "build_decision_artifact") {
+            const artifactType = String(args.artifactType || "hedge_payoff") as DecisionArtifact["type"];
             const asset = (String(args.asset || "SOL").toUpperCase() as "SOL" | "BTC" | "ETH");
             const side = args.side === "short" ? "short" : "long";
             const leverage = Number(args.leverage || 5);
-            const collateralUsdc = Number(args.collateralUsdc || 25);
-            const hedgeAmountMusdc = Number(args.hedgeAmountMusdc || 0);
-            const entryPriceUsd =
-              onChainContext.oraclePrices?.[asset] ??
-              (asset === "BTC" ? 95000 : asset === "ETH" ? 3400 : 150);
-
-            const quote = computeDeterministicHedgeQuote({
-              asset,
-              side,
-              entryPriceUsd,
-              leverage,
-              collateralUsdc,
-            });
-
-            const matchedMarket =
-              (args.pmMarketPubkey
-                ? onChainContext.pmMarkets?.find((m) => m.pubkey === String(args.pmMarketPubkey))
-                : undefined) ??
-              onChainContext.pmMarkets?.find(
-                (m) => !m.resolved && m.name.toUpperCase().includes(asset)
-              ) ??
-              onChainContext.pmMarkets?.find((m) => !m.resolved);
-
-            const withHedge = hedgeAmountMusdc > 0 && Boolean(matchedMarket);
-            const action: PendingAction = {
-              id: `act-${crypto.randomUUID().slice(0, 8)}`,
-              tool: withHedge ? "execute_cross_market_hedge" : "execute_perp_order",
-              args: {
-                ...quote,
-                hedgeAmountMusdc: withHedge ? hedgeAmountMusdc : 0,
-                pmMarketPubkey: withHedge ? matchedMarket!.pubkey : undefined,
-                pmMarketName: withHedge ? matchedMarket!.name : undefined,
-                orderType: args.orderType === "limit" ? "limit" : "market",
-                limitPriceUsd: args.limitPriceUsd ? Number(args.limitPriceUsd) : undefined,
-              },
-              summary: withHedge
-                ? `${side.toUpperCase()} ${asset} ${quote.leverage}x ($${quote.notionalUsd}) + Hedge ${quote.recommendedOutcome.toUpperCase()} ($${hedgeAmountMusdc} mUSDC)`
-                : `${side.toUpperCase()} ${asset} ${quote.leverage}x ($${quote.notionalUsd})`,
-              inputToken: "USDC",
-              outputToken: `${asset}-PERP`,
-              amountLabel: `$${quote.collateralUsdc} x ${quote.leverage}x`,
-              slippageBps: 50,
-              status: "pending",
-              shieldReport: {
-                riskLevel: quote.leverage >= 10 ? "high" : quote.leverage >= 5 ? "medium" : "low",
-                warnings: [],
-                simulationSummary: {
-                  simulated: false,
-                  summary: `Est. Liq: $${quote.estimatedLiquidationPriceUsd} | Strike: $${quote.recommendedStrikeUsd}`,
-                  balanceChanges: [
-                    `-${quote.collateralUsdc} USDC margin (${asset}-PERP)`,
-                    ...(withHedge
-                      ? [
-                          `-${hedgeAmountMusdc} mUSDC -> ${quote.recommendedOutcome.toUpperCase()} (${matchedMarket!.name})`,
-                        ]
-                      : []),
-                  ],
-                },
-              },
-            };
-            pendingActions.push(action);
-            result = { quote, queuedActionId: action.id, pmMarket: matchedMarket ?? null };
-          } else if (call.name === "prepare_pm_amm_swap") {
-            const pubkey = String(args.pmMarketPubkey || "");
-            const outcome = args.outcome === "no" ? "no" : "yes";
-            const amountMusdc = Math.max(1, Number(args.amountMusdc || 10));
-            const market = onChainContext.pmMarkets?.find((m) => m.pubkey === pubkey);
-            const action: PendingAction = {
-              id: `act-${crypto.randomUUID().slice(0, 8)}`,
-              tool: "execute_pm_amm_swap",
-              args: {
-                pmMarketPubkey: pubkey,
-                marketName: market?.name || String(args.marketName || pubkey.slice(0, 8)),
-                outcome,
-                amountMusdc,
-              },
-              summary: `BUY ${outcome.toUpperCase()} ($${amountMusdc} mUSDC)`,
-              inputToken: "mUSDC",
-              outputToken: outcome.toUpperCase(),
-              amountLabel: `${amountMusdc} mUSDC`,
-              slippageBps: 200,
-              status: "pending",
-              shieldReport: {
-                riskLevel: "low",
-                warnings: [],
-                simulationSummary: {
-                  simulated: false,
-                  summary: `pm-AMM swap on ${market?.name || pubkey.slice(0, 8)}`,
-                  balanceChanges: [`-${amountMusdc} mUSDC`, `+${outcome.toUpperCase()} shares`],
-                },
-              },
-            };
-            pendingActions.push(action);
-            result = { queuedActionId: action.id, market: market ?? null };
+            const collateralUsdc = Number(args.collateralUsdc || 50);
+            const hedgeStakeMusdc = Number(args.hedgeStakeMusdc || 10);
+            artifact = buildArtifactFromSnapshot(
+              artifactType,
+              { asset, side, leverage, collateralUsdc, hedgeStakeMusdc },
+              onChainContext
+            );
+            result = { ok: true, artifact };
           } else if (call.name === "get_coingecko_market_briefing" && cgKey) {
             const prices = await fetchCg(cgKey, nextId(), "/simple/price", {
               ids: "solana,bitcoin,ethereum",
@@ -493,7 +620,7 @@ Deno.serve(async (req) => {
       }
 
       return new Response(
-        JSON.stringify({ reply: finalReply, pendingActions, toolCalls, citations }),
+        JSON.stringify({ reply: finalReply, artifact, toolCalls, citations }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

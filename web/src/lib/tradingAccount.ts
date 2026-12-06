@@ -2,10 +2,49 @@ import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.j
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, PROGRAM_ID, SOLANA_RPC_URL, SPL_MINTS } from "../config";
 import type { AgentWalletInfo, OnChainPermitInfo, WalletBalance } from "../types";
+import {
+  deleteEncryptedSession,
+  isSessionExpired,
+  loadEncryptedSession,
+  saveEncryptedSession,
+  SESSION_TTL_MS,
+  touchEncryptedSession,
+  type PersistedSessionMeta,
+} from "./sessionVault";
 
 const LEGACY_STORAGE_PREFIX = "treasol-trading-account:";
 const PUBKEY_STORAGE_PREFIX = "treasol-trading-pubkey:";
+const SESSION_CHANNEL_NAME = "trea-trading-session";
 const inMemoryTradingKeypairs = new Map<string, Keypair>();
+const inMemorySessionMeta = new Map<string, PersistedSessionMeta>();
+
+export type SessionBroadcastEvent =
+  | { type: "SESSION_UNLOCKED"; ownerAddress: string }
+  | { type: "SESSION_LOCKED"; ownerAddress?: string };
+
+function getSessionBroadcastChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined" || typeof window.BroadcastChannel === "undefined") {
+    return null;
+  }
+  return new BroadcastChannel(SESSION_CHANNEL_NAME);
+}
+
+function postSessionBroadcast(event: SessionBroadcastEvent): void {
+  const ch = getSessionBroadcastChannel();
+  if (!ch) return;
+  try {
+    ch.postMessage(event);
+  } finally {
+    ch.close();
+  }
+}
+
+export function getSessionDomain(): string {
+  if (typeof window !== "undefined" && window.location?.host) {
+    return window.location.host;
+  }
+  return "localhost";
+}
 
 export function clearLegacyTradingStorage(): void {
   if (typeof window === "undefined" || !window.localStorage) return;
@@ -27,19 +66,31 @@ export function clearLegacyTradingStorage(): void {
 
 clearLegacyTradingStorage();
 
-export function buildTradingSessionMessage(ownerAddress: string): string {
-  return `Trea Non-Custodial Trading Session v1\nOwner: ${ownerAddress}`;
+export function buildTradingSessionMessage(
+  ownerAddress: string,
+  domain = getSessionDomain()
+): string {
+  return `Trea Non-Custodial Trading Session v2\nDomain: ${domain}\nOwner: ${ownerAddress}`;
 }
 
 export async function deriveTradingKeypairFromSignature(
   ownerAddress: string,
-  signatureBytes: Uint8Array
+  signatureBytes: Uint8Array,
+  domain = getSessionDomain()
 ): Promise<Keypair> {
   const normalized = new Uint8Array(signatureBytes);
   const digest = await crypto.subtle.digest("SHA-256", normalized);
   const seed = new Uint8Array(digest);
   const kp = Keypair.fromSeed(seed);
+  const now = Date.now();
   inMemoryTradingKeypairs.set(ownerAddress, kp);
+  inMemorySessionMeta.set(ownerAddress, {
+    ownerAddress,
+    domain,
+    createdAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+    lastActiveAt: now,
+  });
   if (typeof window !== "undefined" && window.localStorage) {
     try {
       window.localStorage.setItem(`${PUBKEY_STORAGE_PREFIX}${ownerAddress}`, kp.publicKey.toBase58());
@@ -47,6 +98,8 @@ export async function deriveTradingKeypairFromSignature(
       // Ignore storage errors
     }
   }
+  await saveEncryptedSession(ownerAddress, seed, domain, now);
+  postSessionBroadcast({ type: "SESSION_UNLOCKED", ownerAddress });
   return kp;
 }
 
@@ -66,15 +119,102 @@ export function getKnownTradingAddress(ownerAddress: string): string | null {
 
 export function getTradingKeypair(ownerAddress: string): Keypair | null {
   if (!ownerAddress) return null;
-  return inMemoryTradingKeypairs.get(ownerAddress) ?? null;
+  const kp = inMemoryTradingKeypairs.get(ownerAddress);
+  if (!kp) return null;
+  const meta = inMemorySessionMeta.get(ownerAddress);
+  if (meta && isSessionExpired(meta)) {
+    void lockTradingSession(ownerAddress, true);
+    return null;
+  }
+  return kp;
+}
+
+export function getTradingSessionMeta(ownerAddress: string): PersistedSessionMeta | null {
+  if (!ownerAddress) return null;
+  return inMemorySessionMeta.get(ownerAddress) ?? null;
+}
+
+export function touchTradingSession(ownerAddress: string): void {
+  if (!ownerAddress) return;
+  const meta = inMemorySessionMeta.get(ownerAddress);
+  if (!meta) return;
+  const now = Date.now();
+  if (isSessionExpired(meta, now)) {
+    void lockTradingSession(ownerAddress, true);
+    return;
+  }
+  inMemorySessionMeta.set(ownerAddress, { ...meta, lastActiveAt: now });
+  void touchEncryptedSession(ownerAddress, now);
 }
 
 export function clearTradingKeypair(ownerAddress?: string): void {
   if (ownerAddress) {
+    const existing = inMemoryTradingKeypairs.get(ownerAddress);
+    existing?.secretKey.fill(0);
     inMemoryTradingKeypairs.delete(ownerAddress);
+    inMemorySessionMeta.delete(ownerAddress);
   } else {
+    for (const kp of inMemoryTradingKeypairs.values()) {
+      kp.secretKey.fill(0);
+    }
     inMemoryTradingKeypairs.clear();
+    inMemorySessionMeta.clear();
   }
+}
+
+export async function lockTradingSession(
+  ownerAddress?: string,
+  broadcast = true
+): Promise<void> {
+  clearTradingKeypair(ownerAddress);
+  await deleteEncryptedSession(ownerAddress);
+  if (broadcast) {
+    postSessionBroadcast({ type: "SESSION_LOCKED", ownerAddress });
+  }
+}
+
+export async function restoreTradingSession(ownerAddress: string): Promise<Keypair | null> {
+  if (!ownerAddress || ownerAddress === "anon") return null;
+  const existing = getTradingKeypair(ownerAddress);
+  if (existing) return existing;
+
+  const payload = await loadEncryptedSession(ownerAddress, getSessionDomain());
+  if (!payload) return null;
+
+  const kp = Keypair.fromSeed(payload.seed);
+  payload.seed.fill(0);
+  inMemoryTradingKeypairs.set(ownerAddress, kp);
+  inMemorySessionMeta.set(ownerAddress, {
+    ownerAddress: payload.ownerAddress,
+    domain: payload.domain,
+    createdAt: payload.createdAt,
+    expiresAt: payload.expiresAt,
+    lastActiveAt: payload.lastActiveAt,
+  });
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      window.localStorage.setItem(`${PUBKEY_STORAGE_PREFIX}${ownerAddress}`, kp.publicKey.toBase58());
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return kp;
+}
+
+export function subscribeTradingSessionBroadcast(
+  onEvent: (event: SessionBroadcastEvent) => void
+): () => void {
+  const ch = getSessionBroadcastChannel();
+  if (!ch) return () => {};
+  const handler = (ev: MessageEvent<SessionBroadcastEvent>) => {
+    if (!ev.data || typeof ev.data !== "object") return;
+    onEvent(ev.data);
+  };
+  ch.addEventListener("message", handler);
+  return () => {
+    ch.removeEventListener("message", handler);
+    ch.close();
+  };
 }
 
 export async function ensureTradingKeypair(
@@ -82,7 +222,12 @@ export async function ensureTradingKeypair(
   signMessage?: ((msg: Uint8Array) => Promise<Uint8Array>) | null
 ): Promise<Keypair> {
   const existing = getTradingKeypair(ownerAddress);
-  if (existing) return existing;
+  if (existing) {
+    touchTradingSession(ownerAddress);
+    return existing;
+  }
+  const restored = await restoreTradingSession(ownerAddress);
+  if (restored) return restored;
   if (!ownerAddress || ownerAddress === "anon" || !signMessage) {
     throw new Error("Trading session locked. Click 'Establish Connection' to sign once and unlock.");
   }

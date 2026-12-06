@@ -104,8 +104,9 @@ export function EstablishConnectionModal({
       />
       <ModalBody>
         <p className="text-xs leading-relaxed text-muted">
-          This signature is gas-free to send. It opens a decentralized channel for gas-free and
-          instantaneous trading.
+          Sign once (gas-free) to unlock your domain-bound trading session for 24 hours (auto-locks
+          after 60 minutes of inactivity). Encrypted locally via WebCrypto so you stay unlocked
+          across page refreshes.
         </p>
 
         {error && <AlertBanner variant="error">{error}</AlertBanner>}

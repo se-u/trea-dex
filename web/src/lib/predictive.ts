@@ -12,7 +12,7 @@
  *
  * Deps: @pm-amm/sdk (math only), @solana/web3.js
  */
-import type { PublicKey } from "@solana/web3.js";
+import { Connection, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import type { MarketAccount, PmAmmClient, SwapDirection } from "@pm-amm/sdk";
 import { capitalPhi, i80f48ToNumber, phi } from "@pm-amm/sdk/math";
 
@@ -34,6 +34,33 @@ export interface MarketState {
 }
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
+
+/** Reads the live on-chain Clock sysvar unix timestamp (falls back to blockTime, then local time). */
+export async function fetchOnChainClockSeconds(connection: Connection): Promise<number> {
+  try {
+    const info = await connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed");
+    if (info?.data && info.data.length >= 40) {
+      const view = new DataView(info.data.buffer, info.data.byteOffset, info.data.byteLength);
+      const ts = Number(view.getBigInt64(32, true));
+      if (Number.isFinite(ts) && ts > 0) return ts;
+    }
+  } catch {
+    // Fall through to getBlockTime
+  }
+  try {
+    const slot = await connection.getSlot("confirmed");
+    const bt = await connection.getBlockTime(slot);
+    if (bt && bt > 0) return bt;
+  } catch {
+    // Fall through to local clock
+  }
+  return nowSecs();
+}
+
+export function isMarketTradeable(m: MarketAccount, now = nowSecs()): boolean {
+  const st = marketState(m, now);
+  return !st.resolved && !st.expired && st.lEff > 0 && st.x > 1_000_000 && st.y > 1_000_000;
+}
 
 /** State of a market as the program would see it at `now` (after accrual). */
 export function marketState(m: MarketAccount, now = nowSecs()): MarketState {
@@ -167,6 +194,10 @@ export function decodeMarketName(raw: string | number[] | Uint8Array | null | un
 const CACHE_TTL_MS = 20_000;
 let marketsCache: { data: MarketListItem[]; expiresAt: number } | null = null;
 let marketsInFlight: Promise<MarketListItem[]> | null = null;
+
+export function invalidateMarketsCache(): void {
+  marketsCache = null;
+}
 
 export async function fetchAllPmAmmMarkets(client: PmAmmClient): Promise<MarketListItem[]> {
   if (marketsCache && Date.now() < marketsCache.expiresAt) {

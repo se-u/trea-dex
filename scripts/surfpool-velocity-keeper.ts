@@ -21,12 +21,20 @@ import {
   SpotMarkets,
 } from "@velocity-exchange/sdk";
 
-const RPC_URL = process.env.SURFPOOL_RPC_URL || "http://127.0.0.1:8899";
-const VELOCITY_PROGRAM_ID = new PublicKey("vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P");
-const TREA_HEDGE_PROGRAM_ID = new PublicKey(
-  process.env.TREA_HEDGE_PROGRAM_ID || "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y"
+import { envStr, loadRootEnv } from "./env";
+
+loadRootEnv();
+
+const RPC_URL = envStr(["SURFPOOL_RPC_URL", "SOLANA_RPC_URL"], "http://127.0.0.1:8899");
+const VELOCITY_PROGRAM_ID = new PublicKey(
+  envStr("VELOCITY_PROGRAM_ID", "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P")
 );
-const PM_AMM_PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
+const TREA_HEDGE_PROGRAM_ID = new PublicKey(
+  envStr("TREA_HEDGE_PROGRAM_ID", "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y")
+);
+const PM_AMM_PROGRAM_ID = new PublicKey(
+  envStr("PM_AMM_PROGRAM_ID", "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y")
+);
 const VELOCITY_STATE_PDA = "2etx5NvPNxeMZ7EfHE6GjJfW2imRYEUANehNS1WB4CVW";
 const EXCHANGE_STATUS_OFFSET = 1366;
 const MAX_SUBACCOUNTS_OFFSET = 1370;
@@ -439,11 +447,70 @@ async function resolveExpiredEventMarkets(conn: Connection, keeperKp: Keypair): 
   return resolvedCount;
 }
 
+const JUPITER_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+const MAINNET_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const MAINNET_USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+
+/** Surfpool must run as a copy-on-read mainnet fork so Jupiter, the USDC/USDT pools, Velocity and pm-AMM are real. */
+async function assertMainnetFork(conn: Connection): Promise<void> {
+  const required: Array<[string, string]> = [
+    ["Jupiter", JUPITER_PROGRAM_ID],
+    ["USDC mint", MAINNET_USDC_MINT],
+    ["USDT mint", MAINNET_USDT_MINT],
+    ["Velocity", VELOCITY_PROGRAM_ID.toBase58()],
+    ["pm-AMM", PM_AMM_PROGRAM_ID.toBase58()],
+  ];
+  const missing: string[] = [];
+  for (const [label, pk] of required) {
+    const info = await conn.getAccountInfo(new PublicKey(pk), "confirmed").catch(() => null);
+    if (!info) missing.push(label);
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Surfpool is not a mainnet fork (missing: ${missing.join(", ")}). Restart with: surfpool start --rpc-url https://api.mainnet-beta.solana.com (or --network mainnet).`
+    );
+  }
+}
+
+async function seedStablecoins(owner: string, usdc: number, usdt: number): Promise<void> {
+  const mints: Array<[string, number]> = [
+    [MAINNET_USDC_MINT, usdc],
+    [MAINNET_USDT_MINT, usdt],
+  ];
+  for (const [mint, uiAmount] of mints) {
+    if (!(uiAmount >= 0)) continue;
+    const res = await fetch(RPC_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "surfnet_setTokenAccount",
+        params: [owner, mint, { amount: Math.round(uiAmount * 1_000_000), state: "initialized" }],
+      }),
+    });
+    const json = (await res.json()) as { error?: unknown };
+    if (json.error) throw new Error(`surfnet_setTokenAccount(${mint}) failed: ${JSON.stringify(json.error)}`);
+  }
+}
+
+function argValue(flag: string): string | undefined {
+  const i = process.argv.indexOf(flag);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
 async function main() {
   const once = process.argv.includes("--once");
   const conn = new Connection(RPC_URL, "confirmed");
   const keeperKp = Keypair.generate();
   const oracles = getOracleAssetMap();
+
+  await assertMainnetFork(conn);
+  const seedOwner = argValue("--seed");
+  if (seedOwner) {
+    await seedStablecoins(seedOwner, Number(argValue("--usdc") ?? 0), Number(argValue("--usdt") ?? 0));
+    console.log(`[keeper] seeded ${seedOwner} with ${argValue("--usdc") ?? 0} USDC / ${argValue("--usdt") ?? 0} USDT`);
+  }
 
   await ensureKeeperFunded(conn, keeperKp);
   await unpauseAndRaiseCap(conn);

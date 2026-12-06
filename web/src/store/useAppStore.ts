@@ -9,6 +9,7 @@ import {
   OnChainPermitInfo,
   PaperTrade,
   StrategyPreview,
+  TicketPrefill,
   WalletBalance,
 } from "../types";
 
@@ -81,6 +82,10 @@ export interface AppStoreState {
   setTradeBottomTab: (tab: "balances" | "positions" | "orders" | "history" | "outcomes") => void;
   sessionVersion: number;
   bumpSessionVersion: () => void;
+  establishModalOpen: boolean;
+  setEstablishModalOpen: (open: boolean) => void;
+  ticketPrefill: (TicketPrefill & { id: string }) | null;
+  setTicketPrefill: (prefill: TicketPrefill | null) => void;
 }
 
 export const useAppStore = create<AppStoreState>((set) => ({
@@ -174,4 +179,11 @@ export const useAppStore = create<AppStoreState>((set) => ({
   setIsRunning: (isRunning) => set({ isRunning }),
   sessionVersion: 0,
   bumpSessionVersion: () => set((s) => ({ sessionVersion: s.sessionVersion + 1 })),
+  establishModalOpen: false,
+  setEstablishModalOpen: (establishModalOpen) => set({ establishModalOpen }),
+  ticketPrefill: null,
+  setTicketPrefill: (prefill) =>
+    set({
+      ticketPrefill: prefill ? { ...prefill, id: `${Date.now()}-${Math.random()}` } : null,
+    }),
 }));

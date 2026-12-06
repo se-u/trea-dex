@@ -48,20 +48,7 @@ export async function fetchCoinGeckoPerpOrderBook(
   const proxied = await fetchCgProxy("/derivatives/exchanges/hyperliquid", {
     include_tickers: "unexpired",
   });
-  let tickers = proxied?.data?.tickers;
-  if (!Array.isArray(tickers)) {
-    try {
-      const pubRes = await fetch(
-        "https://api.coingecko.com/api/v3/derivatives/exchanges/hyperliquid?include_tickers=unexpired"
-      );
-      if (pubRes.ok) {
-        const pubJson = await pubRes.json();
-        tickers = pubJson?.tickers;
-      }
-    } catch {
-      // ignore fallback error
-    }
-  }
+  const tickers = proxied?.data?.tickers;
   if (!Array.isArray(tickers)) return null;
 
   const base = asset.toUpperCase();
@@ -135,17 +122,7 @@ export async function fetchCoinGeckoOhlc(
     vs_currency: "usd",
     days,
   });
-  let rows = proxied?.data;
-  if (!Array.isArray(rows) || rows.length === 0) {
-    try {
-      const pubRes = await fetch(
-        `https://api.coingecko.com/api/v3/coins/${coinId}/ohlc?vs_currency=usd&days=${days}`
-      );
-      if (pubRes.ok) rows = await pubRes.json();
-    } catch {
-      // ignore fallback error
-    }
-  }
+  const rows = proxied?.data;
   if (!Array.isArray(rows) || rows.length === 0) return null;
 
   return rows
@@ -165,17 +142,7 @@ export async function fetchCoinGeckoSpotPrices(): Promise<Record<string, number>
     ids: "solana,bitcoin,ethereum",
     vs_currencies: "usd",
   });
-  let d = proxied?.data;
-  if (!d) {
-    try {
-      const pubRes = await fetch(
-        "https://api.coingecko.com/api/v3/simple/price?ids=solana,bitcoin,ethereum&vs_currencies=usd"
-      );
-      if (pubRes.ok) d = await pubRes.json();
-    } catch {
-      // ignore fallback error
-    }
-  }
+  const d = proxied?.data;
   const out: Record<string, number> = {};
   if (d?.solana?.usd) out.SOL = Number(d.solana.usd);
   if (d?.bitcoin?.usd) out.BTC = Number(d.bitcoin.usd);

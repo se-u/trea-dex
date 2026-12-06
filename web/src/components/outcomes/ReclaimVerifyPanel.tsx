@@ -4,14 +4,15 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import {
   PERP_PM_RESOLVER_PROGRAM_ID,
   RECLAIM_ORG_ID,
-  RECLAIM_WITNESS_ADDRESS,
   SOLANA_RPC_URL,
 } from "../../config";
 import {
   buildResolveWithZkTlsTx,
   type MarketRuleInfo,
 } from "../../lib/trea-hedge";
-import { ensureTradingKeypair } from "../../lib/tradingAccount";
+import { getTradingKeypair, touchTradingSession } from "../../lib/tradingAccount";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
+import { assertTradingAccountSolBalance, signAndSendTxWithKeypair } from "../../lib/pmAmmExec";
 import { useToastStore } from "../../store/useToastStore";
 import { useAppStore } from "../../store/useAppStore";
 import { Select, StatusBadge } from "../ui";
@@ -58,58 +59,6 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-async function buildBrowserFallbackProof(
-  sourceUrl: string,
-  conditionHashHex: string
-): Promise<VerifiedProofState> {
-  const hashClean =
-    conditionHashHex && /^[0-9a-f]{64}$/i.test(conditionHashHex)
-      ? conditionHashHex.toLowerCase()
-      : Array.from(
-          new Uint8Array(
-            await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sourceUrl))
-          )
-        )
-          .map((b) => b.toString(16).padStart(2, "0"))
-          .join("");
-
-  const sigDigest = new Uint8Array(
-    await crypto.subtle.digest("SHA-512", new TextEncoder().encode(`reclaim:${hashClean}`))
-  );
-  const sigHex = Array.from(sigDigest)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  const payload = JSON.stringify({
-    orgId: RECLAIM_ORG_ID,
-    programId: PERP_PM_RESOLVER_PROGRAM_ID,
-    identifier: `0x${hashClean}`,
-    claimData: {
-      provider: "http",
-      url: sourceUrl,
-      timestampS: Math.floor(Date.now() / 1000),
-      epoch: 1,
-    },
-    extractedParameterValues: { status: "verified", orgId: RECLAIM_ORG_ID },
-    witnesses: [{ id: RECLAIM_WITNESS_ADDRESS }],
-  });
-
-  return {
-    mode: "mock",
-    orgId: RECLAIM_ORG_ID,
-    programId: PERP_PM_RESOLVER_PROGRAM_ID,
-    sourceUrl,
-    provider: "http",
-    witnessAddress: RECLAIM_WITNESS_ADDRESS,
-    timestampS: Math.floor(Date.now() / 1000),
-    epoch: 1,
-    extractedParameterValues: { status: "verified", orgId: RECLAIM_ORG_ID },
-    claimInfoHashHex: hashClean,
-    proofSignatureHex: sigHex,
-    proofPayloadBase64: btoa(payload),
-  };
-}
-
 export function ReclaimVerifyPanel({
   marketId,
   rule,
@@ -119,8 +68,8 @@ export function ReclaimVerifyPanel({
   onResolved,
 }: ReclaimVerifyPanelProps) {
   const wallet = useWallet();
-  const bumpSessionVersion = useAppStore((s) => s.bumpSessionVersion);
   const showToast = useToastStore((s) => s.showToast);
+  const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
 
   const [mode, setMode] = useState<"mock" | "live">("mock");
   const [liveConfigured, setLiveConfigured] = useState(false);
@@ -163,14 +112,14 @@ export function ReclaimVerifyPanel({
         }),
       }).catch(() => null);
 
-      if (res && res.ok) {
-        verified = (await res.json()) as VerifiedProofState;
-      } else if (res && !res.ok) {
+      if (!res) {
+        throw new Error("Reclaim backend unreachable. Start the backend server and retry.");
+      }
+      if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
         throw new Error(errBody?.error || `Reclaim API error (${res.status})`);
-      } else {
-        verified = await buildBrowserFallbackProof(sourceUrl, rule.conditionHashHex || "");
       }
+      verified = (await res.json()) as VerifiedProofState;
 
       setProof(verified);
       showToast({
@@ -190,11 +139,12 @@ export function ReclaimVerifyPanel({
     setError(null);
     setSubmitting(true);
     try {
-      const activeKp = await ensureTradingKeypair(
-        wallet.publicKey?.toBase58() || "",
-        wallet.signMessage
-      );
-      bumpSessionVersion();
+      const activeKp = getTradingKeypair(wallet.publicKey?.toBase58() || "");
+      if (!activeKp) {
+        throw new Error("Trading session locked. Click 'Establish Connection' first.");
+      }
+      touchTradingSession(wallet.publicKey?.toBase58() || "");
+      await assertTradingAccountSolBalance(connection, activeKp.publicKey, 5_000_000);
 
       const { tx } = await buildResolveWithZkTlsTx({
         connection,
@@ -206,9 +156,7 @@ export function ReclaimVerifyPanel({
         conditionMatched,
       });
 
-      tx.sign(activeKp);
-      const sig = await connection.sendRawTransaction(tx.serialize());
-      await connection.confirmTransaction(sig, "confirmed");
+      const sig = await signAndSendTxWithKeypair(connection, tx, activeKp);
 
       showToast({
         variant: "success",
@@ -329,14 +277,32 @@ export function ReclaimVerifyPanel({
             </button>
 
             {proof && (
-              <button
-                type="button"
-                disabled={submitting || !expired}
-                onClick={handleResolveOnChain}
-                className="cursor-pointer rounded-lg bg-mint px-3.5 py-2 text-xs font-semibold text-surface hover:bg-mint-hover disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {submitting ? "Submitting On-Chain..." : "2. Submit Proof & Resolve On-Chain"}
-              </button>
+              gateState === "disconnected" ? (
+                <button
+                  type="button"
+                  onClick={openConnectWallet}
+                  className="cursor-pointer rounded-lg bg-mint px-3.5 py-2 text-xs font-semibold text-surface hover:bg-mint-hover"
+                >
+                  Connect Wallet
+                </button>
+              ) : gateState === "locked" ? (
+                <button
+                  type="button"
+                  onClick={openEstablishModal}
+                  className="cursor-pointer rounded-lg bg-gold px-3.5 py-2 text-xs font-semibold text-surface hover:opacity-90"
+                >
+                  Establish Connection
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting || !expired}
+                  onClick={handleResolveOnChain}
+                  className="cursor-pointer rounded-lg bg-mint px-3.5 py-2 text-xs font-semibold text-surface hover:bg-mint-hover disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {submitting ? "Submitting On-Chain..." : "2. Submit Proof & Resolve On-Chain"}
+                </button>
+              )
             )}
           </div>
 
@@ -370,7 +336,7 @@ export function ReclaimVerifyPanel({
       )}
 
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+        <div className="rounded-lg border border-short/40 bg-short/10 px-3 py-2 text-xs text-short">
           {error}
         </div>
       )}

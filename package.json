@@ -10,7 +10,8 @@
     "build": "pnpm build:web",
     "seed": "pnpm --filter solana-trading-backend seed",
     "test:api": "cd bruno && bru run --env local",
-    "test": "pnpm --filter solana-trading-backend test",
+    "test:web": "vitest run",
+    "test": "vitest run",
     "typecheck": "pnpm build:web"
   },
   "devDependencies": {
