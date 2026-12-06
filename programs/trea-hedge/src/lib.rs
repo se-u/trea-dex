@@ -144,6 +144,9 @@ pub mod trea_hedge {
 
     pub fn initialize_lp_vault(
         ctx: Context<InitializeLpVault>,
+        vault_id: u64,
+        name: [u8; 32],
+        operator_fee_bps: u16,
         max_allocation_per_market_bps: u16,
         min_idle_buffer_bps: u16,
         min_seconds_to_expiry: i64,
@@ -151,6 +154,9 @@ pub mod trea_hedge {
     ) -> Result<()> {
         instructions::initialize_lp_vault(
             ctx,
+            vault_id,
+            name,
+            operator_fee_bps,
             max_allocation_per_market_bps,
             min_idle_buffer_bps,
             min_seconds_to_expiry,
@@ -197,5 +203,9 @@ pub mod trea_hedge {
         is_claim_winnings: bool,
     ) -> Result<()> {
         instructions::deallocate_from_market(ctx, shares_to_burn, redeem_amount, is_claim_winnings)
+    }
+
+    pub fn claim_operator_fees(ctx: Context<ClaimOperatorFees>) -> Result<()> {
+        instructions::claim_operator_fees(ctx)
     }
 }

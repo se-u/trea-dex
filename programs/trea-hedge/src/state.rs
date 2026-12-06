@@ -56,6 +56,7 @@ impl HedgePolicy {
 
 #[account]
 pub struct LpVault {
+    pub vault_id: u64,
     pub admin_authority: Pubkey,
     pub keeper_authority: Pubkey,
     pub collateral_mint: Pubkey,
@@ -68,12 +69,17 @@ pub struct LpVault {
     pub min_idle_buffer_bps: u16,
     pub min_seconds_to_expiry: i64,
     pub alloc_cooldown_secs: i64,
+    pub operator_fee_bps: u16,
+    pub accrued_operator_fees: u64,
+    pub is_protocol: bool,
+    pub created_at: i64,
+    pub name: [u8; 32],
     pub paused: bool,
     pub bump: u8,
 }
 
 impl LpVault {
-    pub const LEN: usize = 8 + 32 * 4 + 16 + 8 + 8 + 8 + 2 + 2 + 8 + 8 + 1 + 1;
+    pub const LEN: usize = 8 + 8 + 32 * 4 + 16 + 8 + 8 + 8 + 2 + 2 + 8 + 8 + 2 + 8 + 1 + 8 + 32 + 1 + 1;
 
     pub fn total_assets(&self) -> Result<u64> {
         self.idle_usdc

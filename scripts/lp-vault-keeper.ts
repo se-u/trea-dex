@@ -39,6 +39,7 @@ const TARGET_POOL_DEPTH_USDC = envNum("LP_TARGET_DEPTH_USDC", 200);
 const MIN_ALLOCATE_USDC = envNum("LP_MIN_ALLOCATE_USDC", 5);
 const PM_AMM_PROGRAM_ID = envStr("PM_AMM_PROGRAM_ID", DEFAULT_PM_AMM_PROGRAM_ID);
 const PM_AMM_COLLATERAL_MINT = envStr("PM_AMM_COLLATERAL_MINT", DEFAULT_PM_AMM_COLLATERAL_MINT);
+const VAULT_ID = envNum("LP_VAULT_ID", 0);
 const INIT_MAX_ALLOC_BPS = envNum("LP_VAULT_MAX_ALLOC_PER_MARKET_BPS", 2500);
 const INIT_MIN_IDLE_BPS = envNum("LP_VAULT_MIN_IDLE_BUFFER_BPS", 2000);
 const INIT_MIN_SECONDS_TO_EXPIRY = envNum("LP_VAULT_MIN_SECONDS_TO_EXPIRY", 300);
@@ -53,10 +54,13 @@ function loadKeypair(filePath: string): Keypair {
 
 async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmClient): Promise<void> {
   const collateralMint = new PublicKey(PM_AMM_COLLATERAL_MINT);
-  let vault = await fetchLpVault(connection, collateralMint);
+  let vault = await fetchLpVault(connection, VAULT_ID, collateralMint);
   if (!vault) {
-    console.log("[lp-keeper] Initializing LpVault...");
+    console.log(`[lp-keeper] Initializing LpVault #${VAULT_ID}...`);
     const { tx, vaultPda } = await buildInitializeLpVaultTx({
+      vaultId: VAULT_ID,
+      name: VAULT_ID === 0 ? "Trea Auto-LP Vault" : `Community Vault #${VAULT_ID}`,
+      operatorFeeBps: 0,
       adminAuthority: keeper.publicKey,
       keeperAuthority: keeper.publicKey,
       collateralMint,
@@ -67,7 +71,7 @@ async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmC
     });
     const sig = await sendAndConfirmTransaction(connection, tx, [keeper]);
     console.log(`[lp-keeper] LpVault initialized: ${vaultPda.toBase58()} (${sig})`);
-    vault = await fetchLpVault(connection, collateralMint);
+    vault = await fetchLpVault(connection, VAULT_ID, collateralMint);
     if (!vault) return;
   }
 
@@ -110,6 +114,7 @@ async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmC
 
       try {
         const tx = await buildDeallocateFromMarketTx({
+          vaultId: VAULT_ID,
           caller: keeper.publicKey,
           market: alloc.market,
           sharesToBurn,
@@ -159,6 +164,7 @@ async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmC
     const amountUsdc = Number(headroom.toFixed(2));
     try {
       const tx = await buildAllocateToMarketTx({
+        vaultId: VAULT_ID,
         keeperAuthority: keeper.publicKey,
         market: m.publicKey,
         amountUsdc,

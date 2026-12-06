@@ -38,7 +38,8 @@ import { OutcomeTradeCardSkeleton } from "../components/outcomes/OutcomeTradeCar
 import { ReclaimVerifyPanel } from "../components/outcomes/ReclaimVerifyPanel";
 import { buildPlaceConditionalOrderTx } from "../lib/trea-core";
 import { deriveResolverAuthorityPda } from "../lib/trea-hedge";
-import { Button, Card, EmptyState, SectionHeader, StatCard, StatusBadge, TokenBadgeCard } from "../components/ui";
+import { Button, EmptyState, StatusBadge } from "../components/ui";
+import { PageContainer } from "../components/layout/PageContainer";
 import { ChevronLeftIcon, TokenBadge } from "../components/ui/Icons";
 
 interface OutcomeDetailViewProps {
@@ -91,8 +92,7 @@ export function OutcomeDetailView({
   const [slippageBps, setSlippageBps] = useState<number>(500);
   const [solBalOverride, setSolBalOverride] = useState<number | null>(null);
   const [limitSubmitting, setLimitSubmitting] = useState(false);
-  const [rulesExpanded, setRulesExpanded] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [detailTab, setDetailTab] = useState<"position" | "rules" | "zktls" | "related">("rules");
   const showToast = useToastStore((s) => s.showToast);
   const clusterParam = "mainnet-beta";
 
@@ -306,179 +306,249 @@ export function OutcomeDetailView({
     }
   };
 
+  const hasPosition = yesBal > 0.001 || noBal > 0.001;
+  const resolverPda = deriveResolverAuthorityPda(market.publicKey).toBase58();
+  const openInterestUsd = Number(((st.x + st.y) / 2_000_000).toFixed(2));
+  const countdownText = st.resolved
+    ? "Resolved"
+    : st.expired
+      ? "Expired"
+      : st.secondsLeft < 3600
+        ? `${Math.ceil(st.secondsLeft / 60)}m left`
+        : `${Math.floor(st.secondsLeft / 3600)}h ${Math.floor((st.secondsLeft % 3600) / 60)}m left`;
+
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-6 text-ink">
-      <div className="flex items-center gap-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onBack}
-          className="gap-1.5 bg-panel font-medium"
-        >
-          <ChevronLeftIcon size={14} />
-          <span>Outcomes</span>
-        </Button>
-        <StatusBadge variant={isClosed ? "neutral" : "emerald"}>
-          {st.resolved ? "RESOLVED" : st.expired ? "EXPIRED" : "LIVE TRADING"}
-        </StatusBadge>
-        <StatusBadge variant={marketRule?.ruleKind === 2 ? "amber" : "mint"}>
-          {marketRule?.ruleKind === 2 ? "zkTLS Reclaim Proof" : "Velocity Oracle"}
-        </StatusBadge>
-      </div>
-
-      <div className="flex items-start gap-3">
-        <TokenBadgeCard>
+    <PageContainer>
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3 sm:items-center">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onBack}
+            className="shrink-0 gap-1 bg-panel font-medium"
+          >
+            <ChevronLeftIcon size={14} />
+            <span>Outcomes</span>
+          </Button>
           <TokenBadge symbol={badge} size={22} />
-        </TokenBadgeCard>
-        <SectionHeader
-          title={title}
-          description={`Market PDA: ${marketId}`}
-        />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-base font-semibold tracking-tight text-ink sm:text-lg">
+                {title}
+              </h1>
+              <StatusBadge variant={isClosed ? "neutral" : "emerald"}>
+                {st.resolved ? "RESOLVED" : st.expired ? "EXPIRED" : "LIVE"}
+              </StatusBadge>
+              <StatusBadge variant={marketRule?.ruleKind === 2 ? "amber" : "mint"}>
+                {marketRule?.ruleKind === 2 ? "zkTLS Proof" : "Velocity Oracle"}
+              </StatusBadge>
+            </div>
+            <div className="mt-0.5 font-mono text-[11px] text-muted">
+              {marketId.slice(0, 8)}...{marketId.slice(-6)} · {countdownText}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-4 border-t border-border/60 pt-2.5 sm:border-t-0 sm:pt-0">
+          <div className="text-right">
+            <div className="text-[10px] uppercase tracking-wider text-muted">YES / NO</div>
+            <div className="font-mono text-sm font-semibold tabular-nums">
+              <span className="text-mint">{yesPct}¢</span>
+              <span className="mx-1 text-muted">/</span>
+              <span className="text-short">{noPct}¢</span>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] uppercase tracking-wider text-muted">Liquidity</div>
+            <div className="font-mono text-sm font-semibold tabular-nums text-ink">
+              ${liqUsd.toFixed(2)}
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="flex flex-col gap-4 lg:col-span-8">
           <OutcomeProbabilityChart
             title={title}
             yesPct={yesPct}
             noPct={noPct}
             volumeUsd={liqUsd}
-            openInterestUsd={Number(((st.x + st.y) / 2_000_000).toFixed(2))}
+            openInterestUsd={openInterestUsd}
             selectedSide={side}
             onSelectSide={setSide}
           />
 
-          <div className="rounded-xl border border-border bg-panel p-5 space-y-2">
-            <h3 className="text-sm font-semibold text-ink">Market Rules</h3>
-            <p className={`text-xs leading-relaxed text-muted ${rulesExpanded ? "" : "line-clamp-3"}`}>
-              {marketRule?.ruleKind === 2
-                ? `This Event Catalyst market settles trustlessly via Reclaim Protocol zkTLS proof against ${marketRule.sourceUrl || "the attested source URL"}.`
-                : "This pm-AMM outcome market settles on-chain via $PREDICT pm-AMM at the resolution deadline."}
-            </p>
-            <button
-              type="button"
-              onClick={() => setRulesExpanded((p) => !p)}
-              className="cursor-pointer text-xs font-semibold text-ink hover:underline"
-            >
-              {rulesExpanded ? "Show Less" : "Show More"}
-            </button>
-          </div>
-
-          {marketRule?.ruleKind === 2 && (
-            <ReclaimVerifyPanel
-              marketId={marketId}
-              rule={marketRule}
-              resolved={st.resolved}
-              expired={st.expired}
-              connection={connection}
-              onResolved={invalidatePmAmm}
-            />
-          )}
-
-          <div className="rounded-xl border border-border bg-panel p-5">
-            <button
-              type="button"
-              onClick={() => setDetailsOpen((p) => !p)}
-              className="flex w-full cursor-pointer items-center justify-between text-sm font-semibold text-ink"
-            >
-              <span>Additional Details</span>
-              <span className="text-xs text-muted">{detailsOpen ? "▲" : "▼"}</span>
-            </button>
-            {detailsOpen && (
-              <div className="mt-3 space-y-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-muted">Resolution Deadline</span>
-                  <span className="font-mono text-ink">
-                    {new Date(Number(market.account.endTs) * 1000).toUTCString()}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">Market PDA</span>
-                  <span className="font-mono text-ink">
-                    {marketId.slice(0, 6)}...{marketId.slice(-4)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">Resolver Authority PDA</span>
-                  <a
-                    href={`https://explorer.solana.com/address/${deriveResolverAuthorityPda(market.publicKey).toBase58()}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-mono text-mint hover:underline"
-                  >
-                    {deriveResolverAuthorityPda(market.publicKey).toBase58().slice(0, 6)}...
-                    {deriveResolverAuthorityPda(market.publicKey).toBase58().slice(-4)}
-                  </a>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">Pool Liquidity</span>
-                  <span className="font-mono text-ink">${liqUsd.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted">Open Interest</span>
-                  <span className="font-mono text-ink">
-                    ${((st.x + st.y) / 2_000_000).toFixed(2)}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {allMarkets.length > 0 && (
-            <div className="rounded-xl border border-border bg-panel p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-ink">Related Markets</h3>
-              <div className="divide-y divide-border">
-                {allMarkets.map((m) => {
-                  const addr = m.publicKey.toBase58();
-                  const mTitle = decodeMarketName(m.account.name as any, addr.slice(0, 8));
-                  const mSt = marketState(m.account);
-                  const mPct = Math.round((mSt.x / Math.max(mSt.x + mSt.y, 1)) * 100);
-                  return (
-                    <button
-                      key={addr}
-                      type="button"
-                      onClick={() => window.location.assign(`/outcomes/${addr}`)}
-                      className="flex w-full cursor-pointer items-center justify-between py-2.5 text-left text-xs hover:bg-hover/40 px-1 rounded"
-                    >
-                      <span className="font-medium text-ink truncate pr-4">{mTitle}</span>
-                      <span className="font-mono text-mint shrink-0">{mPct}% ↗</span>
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-panel/40 px-3 py-2">
+              <Button
+                variant={detailTab === "rules" ? "warmGold" : "ghost"}
+                size="sm"
+                onClick={() => setDetailTab("rules")}
+              >
+                Rules & Oracle
+              </Button>
+              <Button
+                variant={detailTab === "position" ? "warmGold" : "ghost"}
+                size="sm"
+                onClick={() => setDetailTab("position")}
+              >
+                <span>Your Position</span>
+                {hasPosition && <span className="h-1.5 w-1.5 rounded-full bg-mint" />}
+              </Button>
+              {marketRule?.ruleKind === 2 && (
+                <Button
+                  variant={detailTab === "zktls" ? "warmGold" : "ghost"}
+                  size="sm"
+                  onClick={() => setDetailTab("zktls")}
+                >
+                  zkTLS Verification
+                </Button>
+              )}
+              {allMarkets.length > 0 && (
+                <Button
+                  variant={detailTab === "related" ? "warmGold" : "ghost"}
+                  size="sm"
+                  onClick={() => setDetailTab("related")}
+                >
+                  Related ({allMarkets.length})
+                </Button>
+              )}
             </div>
-          )}
 
-          {(yesBal > 0.001 || noBal > 0.001) && (
-            <Card className="border-border bg-panel p-5">
-              <h3 className="text-sm font-semibold text-ink">Your Position</h3>
-              <div className="mt-3 flex flex-wrap gap-3">
-                {yesBal > 0.001 && (
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => handleSellOrClaim("yes")}
-                    className="cursor-pointer rounded-lg border border-mint/40 bg-mint/10 px-4 py-2 text-xs font-semibold text-mint"
-                  >
-                    {st.resolved ? `Claim YES (${yesBal.toFixed(2)})` : `Sell ${yesBal.toFixed(2)} YES`}
-                  </button>
-                )}
-                {noBal > 0.001 && (
-                  <Button
-                    variant="danger"
-                    size="md"
-                    disabled={submitting}
-                    onClick={() => handleSellOrClaim("no")}
-                  >
-                    {st.resolved ? `Claim NO (${noBal.toFixed(2)})` : `Sell ${noBal.toFixed(2)} NO`}
-                  </Button>
-                )}
-              </div>
-            </Card>
-          )}
+            <div className="p-4">
+              {detailTab === "rules" && (
+                <div className="space-y-4">
+                  <p className="text-xs leading-relaxed text-muted">
+                    {marketRule?.ruleKind === 2
+                      ? `This Event Catalyst market settles trustlessly via Reclaim Protocol zkTLS proof against ${marketRule.sourceUrl || "the attested source URL"}.`
+                      : "This pm-AMM outcome market settles on-chain via $PREDICT pm-AMM at the resolution deadline."}
+                  </p>
+                  <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-panel/30 text-xs">
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-muted">Resolution Deadline</span>
+                      <span className="font-mono text-ink">
+                        {new Date(Number(market.account.endTs) * 1000).toUTCString()}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-muted">Market PDA</span>
+                      <span className="font-mono text-ink">
+                        {marketId.slice(0, 6)}...{marketId.slice(-4)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-muted">Resolver Authority PDA</span>
+                      <a
+                        href={`https://explorer.solana.com/address/${resolverPda}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-mono text-mint hover:underline"
+                      >
+                        {resolverPda.slice(0, 6)}...{resolverPda.slice(-4)}
+                      </a>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-muted">Pool Liquidity</span>
+                      <span className="font-mono tabular-nums text-ink">${liqUsd.toFixed(2)}</span>
+                    </div>
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <span className="text-muted">Open Interest</span>
+                      <span className="font-mono tabular-nums text-ink">
+                        ${openInterestUsd.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {detailTab === "position" && (
+                <div>
+                  {hasPosition ? (
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
+                        {yesBal > 0.001 && (
+                          <div className="rounded-lg border border-mint/30 bg-mint/10 px-3 py-2">
+                            <span className="text-muted">YES Shares: </span>
+                            <span className="font-semibold text-mint">{yesBal.toFixed(4)}</span>
+                          </div>
+                        )}
+                        {noBal > 0.001 && (
+                          <div className="rounded-lg border border-short/30 bg-short/10 px-3 py-2">
+                            <span className="text-muted">NO Shares: </span>
+                            <span className="font-semibold text-short">{noBal.toFixed(4)}</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {yesBal > 0.001 && (
+                          <Button
+                            variant="warmGold"
+                            size="sm"
+                            disabled={submitting}
+                            onClick={() => handleSellOrClaim("yes")}
+                          >
+                            {st.resolved ? `Claim YES (${yesBal.toFixed(2)})` : `Sell All YES`}
+                          </Button>
+                        )}
+                        {noBal > 0.001 && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={submitting}
+                            onClick={() => handleSellOrClaim("no")}
+                          >
+                            {st.resolved ? `Claim NO (${noBal.toFixed(2)})` : `Sell All NO`}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-4 text-center text-xs text-muted">
+                      No active YES or NO shares in this market. Use the order ticket to enter a position.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailTab === "zktls" && marketRule?.ruleKind === 2 && (
+                <ReclaimVerifyPanel
+                  marketId={marketId}
+                  rule={marketRule}
+                  resolved={st.resolved}
+                  expired={st.expired}
+                  connection={connection}
+                  onResolved={invalidatePmAmm}
+                />
+              )}
+
+              {detailTab === "related" && allMarkets.length > 0 && (
+                <div className="divide-y divide-border/60">
+                  {allMarkets.map((m) => {
+                    const addr = m.publicKey.toBase58();
+                    const mTitle = decodeMarketName(m.account.name as any, addr.slice(0, 8));
+                    const mSt = marketState(m.account);
+                    const mPct = Math.round((mSt.x / Math.max(mSt.x + mSt.y, 1)) * 100);
+                    return (
+                      <button
+                        key={addr}
+                        type="button"
+                        onClick={() => window.location.assign(`/outcomes/${addr}`)}
+                        className="flex w-full cursor-pointer items-center justify-between rounded px-2 py-2.5 text-left text-xs transition-colors hover:bg-hover/40"
+                      >
+                        <span className="truncate pr-4 font-medium text-ink">{mTitle}</span>
+                        <span className="shrink-0 font-mono tabular-nums text-mint">{mPct}% YES</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="lg:col-span-4">
+          <div className="lg:sticky lg:top-20">
           <OutcomeTradeCard
             title={title}
             badge={badge}
@@ -555,8 +625,9 @@ export function OutcomeDetailView({
               await handleBuy();
             }}
           />
+          </div>
         </div>
       </div>
-    </div>
+    </PageContainer>
   );
 }

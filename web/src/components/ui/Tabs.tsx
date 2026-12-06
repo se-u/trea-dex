@@ -28,7 +28,7 @@ export function Tabs<T extends string = string>({
 }: TabsProps<T>) {
   const containerClass =
     variant === "segmented"
-      ? "inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1"
+      ? "inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.65)]"
       : "flex items-center gap-4 border-b border-border";
 
   return (
@@ -48,10 +48,10 @@ export function Tabs<T extends string = string>({
         const active = item.value === value;
         const tabClass =
           variant === "segmented"
-            ? `flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            ? `flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all duration-150 active:scale-[0.98] ${
                 active
-                  ? "bg-card text-mint shadow-xs"
-                  : "text-muted hover:text-ink"
+                  ? "border-gold/35 bg-gradient-to-r from-gold-bg to-gold-bg-end text-gold-ink shadow-[inset_0_1px_1px_rgba(255,225,185,0.25),inset_0_-1px_2px_rgba(0,0,0,0.8)]"
+                  : "border-transparent text-muted hover:text-ink"
               }`
             : `cursor-pointer border-b-2 bg-transparent pb-2 text-xs font-semibold transition-colors ${
                 fullWidth ? "flex-1 text-center" : ""

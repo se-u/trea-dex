@@ -1063,7 +1063,7 @@ export function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-border text-ink">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-transparent text-ink">
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
         <Group
           orientation="horizontal"

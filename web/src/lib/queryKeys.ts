@@ -11,7 +11,8 @@ export const pmAmmKeys = {
 
 export const vaultKeys = {
   all: ["lpVault"] as const,
-  state: () => [...vaultKeys.all, "state"] as const,
+  list: () => [...vaultKeys.all, "list"] as const,
+  state: (vaultId = 0) => [...vaultKeys.all, "state", vaultId] as const,
   depositor: (vault: string, owner: string) => [...vaultKeys.all, "depositor", vault, owner] as const,
   allocations: (vault: string) => [...vaultKeys.all, "allocations", vault] as const,
   directLp: (owner: string) => [...vaultKeys.all, "directLp", owner] as const,

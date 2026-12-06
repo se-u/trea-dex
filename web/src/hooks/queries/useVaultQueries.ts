@@ -3,6 +3,7 @@ import { PmAmmClient, deriveLpPosition } from "@pm-amm/sdk";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { PM_AMM_PROGRAM_ID } from "../../config";
 import {
+  fetchAllLpVaults,
   fetchAllVaultAllocations,
   fetchLpVault,
   fetchVaultDepositor,
@@ -10,13 +11,25 @@ import {
 import type { MarketListItem } from "../../lib/predictive";
 import { vaultKeys } from "../../lib/queryKeys";
 
-export function useLpVaultQuery(
+export function useAllLpVaultsQuery(
   connection: Connection,
   options?: { refetchInterval?: number | false }
 ) {
   return useQuery({
-    queryKey: vaultKeys.state(),
-    queryFn: () => fetchLpVault(connection),
+    queryKey: vaultKeys.list(),
+    queryFn: () => fetchAllLpVaults(connection),
+    refetchInterval: options?.refetchInterval ?? 15_000,
+  });
+}
+
+export function useLpVaultQuery(
+  connection: Connection,
+  vaultId = 0,
+  options?: { refetchInterval?: number | false }
+) {
+  return useQuery({
+    queryKey: vaultKeys.state(vaultId),
+    queryFn: () => fetchLpVault(connection, vaultId),
     refetchInterval: options?.refetchInterval ?? 15_000,
   });
 }

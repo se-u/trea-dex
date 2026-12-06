@@ -26,6 +26,8 @@ export const VAULT_HEAVY_CU = 1_400_000;
 
 export interface LpVaultState {
   publicKey: PublicKey;
+  vaultId: number;
+  name: string;
   adminAuthority: PublicKey;
   keeperAuthority: PublicKey;
   collateralMint: PublicKey;
@@ -40,6 +42,10 @@ export interface LpVaultState {
   minIdleBufferBps: number;
   minSecondsToExpiry: number;
   allocCooldownSecs: number;
+  operatorFeeBps: number;
+  accruedOperatorFeesRaw: bigint;
+  isProtocol: boolean;
+  createdAt: number;
   paused: boolean;
   bump: number;
 }
@@ -88,11 +94,25 @@ function writeU128LE(buf: Buffer, val: bigint, offset: number): void {
   buf.writeBigUInt64LE((val >> 64n) & mask, offset + 8);
 }
 
+function u64LE(n: number | bigint): Buffer {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(BigInt(n), 0);
+  return b;
+}
+
+export function encodeFixedName32(name: string): Buffer {
+  const b = Buffer.alloc(32);
+  const bytes = new TextEncoder().encode(name.trim().slice(0, 32));
+  Buffer.from(bytes).copy(b, 0);
+  return b;
+}
+
 export function deriveLpVaultPda(
+  vaultId = 0,
   collateralMint: PublicKey = new PublicKey(PM_AMM_COLLATERAL_MINT)
 ): PublicKey {
   const [pda] = PublicKey.findProgramAddressSync(
-    [LP_VAULT_SEED, collateralMint.toBuffer()],
+    [LP_VAULT_SEED, collateralMint.toBuffer(), u64LE(vaultId)],
     new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID)
   );
   return pda;
@@ -133,26 +153,35 @@ export function computeWithdrawAmount(shares: bigint, totalAssetsRaw: bigint, to
 }
 
 export function decodeLpVault(publicKey: PublicKey, data: Buffer): LpVaultState {
-  const adminAuthority = new PublicKey(data.subarray(8, 40));
-  const keeperAuthority = new PublicKey(data.subarray(40, 72));
-  const collateralMint = new PublicKey(data.subarray(72, 104));
-  const vaultUsdc = new PublicKey(data.subarray(104, 136));
-  const totalShares = readU128LE(data, 136);
-  const idleUsdcRaw = data.readBigUInt64LE(152);
-  const allocatedUsdcRaw = data.readBigUInt64LE(160);
-  const realizedPnlRaw = data.readBigInt64LE(168);
-  const maxAllocationPerMarketBps = data.readUInt16LE(176);
-  const minIdleBufferBps = data.readUInt16LE(178);
-  const minSecondsToExpiry = Number(data.readBigInt64LE(180));
-  const allocCooldownSecs = Number(data.readBigInt64LE(188));
-  const paused = data[196] === 1;
-  const bump = data[197];
+  const vaultId = Number(data.readBigUInt64LE(8));
+  const adminAuthority = new PublicKey(data.subarray(16, 48));
+  const keeperAuthority = new PublicKey(data.subarray(48, 80));
+  const collateralMint = new PublicKey(data.subarray(80, 112));
+  const vaultUsdc = new PublicKey(data.subarray(112, 144));
+  const totalShares = readU128LE(data, 144);
+  const idleUsdcRaw = data.readBigUInt64LE(160);
+  const allocatedUsdcRaw = data.readBigUInt64LE(168);
+  const realizedPnlRaw = data.readBigInt64LE(176);
+  const maxAllocationPerMarketBps = data.readUInt16LE(184);
+  const minIdleBufferBps = data.readUInt16LE(186);
+  const minSecondsToExpiry = Number(data.readBigInt64LE(188));
+  const allocCooldownSecs = Number(data.readBigInt64LE(196));
+  const operatorFeeBps = data.readUInt16LE(204);
+  const accruedOperatorFeesRaw = data.readBigUInt64LE(206);
+  const isProtocol = data[214] === 1;
+  const createdAt = Number(data.readBigInt64LE(215));
+  const rawName = Buffer.from(data.subarray(223, 255)).toString("utf8").replace(/\0+$/, "").trim();
+  const name = rawName || (vaultId === 0 ? "Trea Auto-LP Vault" : `Community Vault #${vaultId}`);
+  const paused = data[255] === 1;
+  const bump = data[256];
   const totalAssetsRaw = idleUsdcRaw + allocatedUsdcRaw;
   const sharePrice =
     Number(totalAssetsRaw + VIRTUAL_ASSETS_OFFSET) / Number(totalShares + VIRTUAL_SHARES_OFFSET);
 
   return {
     publicKey,
+    vaultId,
+    name,
     adminAuthority,
     keeperAuthority,
     collateralMint,
@@ -167,6 +196,10 @@ export function decodeLpVault(publicKey: PublicKey, data: Buffer): LpVaultState 
     minIdleBufferBps,
     minSecondsToExpiry,
     allocCooldownSecs,
+    operatorFeeBps,
+    accruedOperatorFeesRaw,
+    isProtocol,
+    createdAt,
     paused,
     bump,
   };
@@ -174,12 +207,28 @@ export function decodeLpVault(publicKey: PublicKey, data: Buffer): LpVaultState 
 
 export async function fetchLpVault(
   connection: Connection,
+  vaultId = 0,
   collateralMint: PublicKey = new PublicKey(PM_AMM_COLLATERAL_MINT)
 ): Promise<LpVaultState | null> {
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(vaultId, collateralMint);
   const info = await connection.getAccountInfo(vaultPda, "confirmed");
-  if (!info || info.data.length < 198) return null;
+  if (!info || info.data.length < 257) return null;
   return decodeLpVault(vaultPda, Buffer.from(info.data));
+}
+
+export async function fetchAllLpVaults(connection: Connection): Promise<LpVaultState[]> {
+  const disc = await accountDiscriminator("LpVault");
+  const accounts = await connection.getProgramAccounts(new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID), {
+    commitment: "confirmed",
+  });
+  return accounts
+    .filter((a) => a.account.data.length >= 257 && Buffer.from(a.account.data).subarray(0, 8).equals(disc))
+    .map((a) => decodeLpVault(a.pubkey, Buffer.from(a.account.data)))
+    .sort((a, b) => {
+      if (a.isProtocol !== b.isProtocol) return a.isProtocol ? -1 : 1;
+      if (b.totalAssetsRaw !== a.totalAssetsRaw) return b.totalAssetsRaw > a.totalAssetsRaw ? 1 : -1;
+      return a.vaultId - b.vaultId;
+    });
 }
 
 export async function fetchVaultDepositor(
@@ -209,13 +258,13 @@ export async function fetchAllVaultAllocations(
   const disc = await accountDiscriminator("VaultMarketAllocation");
   const accounts = await connection.getProgramAccounts(new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID), {
     commitment: "confirmed",
-    filters: [
-      { memcmp: { offset: 0, bytes: disc.toString("base64"), encoding: "base64" } },
-      { memcmp: { offset: 8, bytes: vault.toBase58() } },
-    ],
   });
   return accounts
-    .filter((a) => a.account.data.length >= 90)
+    .filter((a) => {
+      if (a.account.data.length < 90) return false;
+      const buf = Buffer.from(a.account.data);
+      return buf.subarray(0, 8).equals(disc) && new PublicKey(buf.subarray(8, 40)).equals(vault);
+    })
     .map((a) => {
       const data = Buffer.from(a.account.data);
       return {
@@ -231,6 +280,9 @@ export async function fetchAllVaultAllocations(
 }
 
 export async function buildInitializeLpVaultTx(params: {
+  vaultId?: number;
+  name?: string;
+  operatorFeeBps?: number;
   adminAuthority: PublicKey;
   keeperAuthority: PublicKey;
   collateralMint?: PublicKey;
@@ -239,18 +291,22 @@ export async function buildInitializeLpVaultTx(params: {
   minSecondsToExpiry?: number;
   allocCooldownSecs?: number;
 }): Promise<{ tx: Transaction; vaultPda: PublicKey; vaultUsdc: PublicKey }> {
+  const vaultId = params.vaultId ?? 0;
   const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(vaultId, collateralMint);
   const vaultUsdc = getAssociatedTokenAddressSync(collateralMint, vaultPda, true);
   const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
 
   const disc = await anchorDiscriminator("initialize_lp_vault");
-  const data = Buffer.alloc(8 + 2 + 2 + 8 + 8);
+  const data = Buffer.alloc(8 + 8 + 32 + 2 + 2 + 2 + 8 + 8);
   let o = 0;
   disc.copy(data, o); o += 8;
-  data.writeUInt16LE(params.maxAllocationPerMarketBps ?? 1500, o); o += 2;
-  data.writeUInt16LE(params.minIdleBufferBps ?? 1500, o); o += 2;
-  data.writeBigInt64LE(BigInt(params.minSecondsToExpiry ?? 900), o); o += 8;
+  data.writeBigUInt64LE(BigInt(vaultId), o); o += 8;
+  encodeFixedName32(params.name ?? (vaultId === 0 ? "Trea Auto-LP Vault" : `Vault #${vaultId}`)).copy(data, o); o += 32;
+  data.writeUInt16LE(params.operatorFeeBps ?? 0, o); o += 2;
+  data.writeUInt16LE(params.maxAllocationPerMarketBps ?? 2500, o); o += 2;
+  data.writeUInt16LE(params.minIdleBufferBps ?? 2000, o); o += 2;
+  data.writeBigInt64LE(BigInt(params.minSecondsToExpiry ?? 300), o); o += 8;
   data.writeBigInt64LE(BigInt(params.allocCooldownSecs ?? 60), o);
 
   const tx = new Transaction().add(
@@ -277,13 +333,14 @@ export async function buildInitializeLpVaultTx(params: {
 }
 
 export async function buildUpdateLpVaultConfigTx(params: {
+  vaultId?: number;
   adminAuthority: PublicKey;
   newKeeper?: PublicKey;
   paused?: boolean;
   collateralMint?: PublicKey;
 }): Promise<Transaction> {
   const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(params.vaultId ?? 0, collateralMint);
   const disc = await anchorDiscriminator("update_lp_vault_config");
   const chunks: Buffer[] = [disc];
 
@@ -315,13 +372,47 @@ export async function buildUpdateLpVaultConfigTx(params: {
   );
 }
 
+export async function buildClaimOperatorFeesTx(params: {
+  vaultId?: number;
+  adminAuthority: PublicKey;
+  collateralMint?: PublicKey;
+}): Promise<Transaction> {
+  const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
+  const vaultPda = deriveLpVaultPda(params.vaultId ?? 0, collateralMint);
+  const vaultUsdc = getAssociatedTokenAddressSync(collateralMint, vaultPda, true);
+  const adminUsdc = getAssociatedTokenAddressSync(collateralMint, params.adminAuthority, false);
+  const disc = await anchorDiscriminator("claim_operator_fees");
+
+  return new Transaction().add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 }),
+    createAssociatedTokenAccountIdempotentInstruction(
+      params.adminAuthority,
+      adminUsdc,
+      params.adminAuthority,
+      collateralMint
+    ),
+    new TransactionInstruction({
+      programId: new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID),
+      keys: [
+        { pubkey: params.adminAuthority, isSigner: true, isWritable: false },
+        { pubkey: vaultPda, isSigner: false, isWritable: true },
+        { pubkey: adminUsdc, isSigner: false, isWritable: true },
+        { pubkey: vaultUsdc, isSigner: false, isWritable: true },
+        { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      ],
+      data: disc,
+    })
+  );
+}
+
 export async function buildDepositVaultTx(params: {
+  vaultId?: number;
   owner: PublicKey;
   amountUsdc: number;
   collateralMint?: PublicKey;
 }): Promise<Transaction> {
   const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(params.vaultId ?? 0, collateralMint);
   const depositorPda = deriveVaultDepositorPda(vaultPda, params.owner);
   const userUsdc = getAssociatedTokenAddressSync(collateralMint, params.owner, false);
   const vaultUsdc = getAssociatedTokenAddressSync(collateralMint, vaultPda, true);
@@ -350,12 +441,13 @@ export async function buildDepositVaultTx(params: {
 }
 
 export async function buildWithdrawVaultTx(params: {
+  vaultId?: number;
   owner: PublicKey;
   sharesToBurn: bigint;
   collateralMint?: PublicKey;
 }): Promise<Transaction> {
   const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(params.vaultId ?? 0, collateralMint);
   const depositorPda = deriveVaultDepositorPda(vaultPda, params.owner);
   const userUsdc = getAssociatedTokenAddressSync(collateralMint, params.owner, false);
   const vaultUsdc = getAssociatedTokenAddressSync(collateralMint, vaultPda, true);
@@ -384,6 +476,7 @@ export async function buildWithdrawVaultTx(params: {
 }
 
 export async function buildAllocateToMarketTx(params: {
+  vaultId?: number;
   keeperAuthority: PublicKey;
   market: PublicKey;
   amountUsdc: number;
@@ -391,7 +484,7 @@ export async function buildAllocateToMarketTx(params: {
 }): Promise<Transaction> {
   const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
   const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(params.vaultId ?? 0, collateralMint);
   const lpSignerPda = deriveVaultLpSignerPda(vaultPda);
   const marketRulePda = deriveMarketRulePda(params.market);
   const allocPda = deriveVaultAllocPda(vaultPda, params.market);
@@ -437,6 +530,7 @@ export async function buildAllocateToMarketTx(params: {
 }
 
 export async function buildDeallocateFromMarketTx(params: {
+  vaultId?: number;
   caller: PublicKey;
   market: PublicKey;
   sharesToBurn: bigint;
@@ -446,7 +540,7 @@ export async function buildDeallocateFromMarketTx(params: {
 }): Promise<Transaction> {
   const collateralMint = params.collateralMint ?? new PublicKey(PM_AMM_COLLATERAL_MINT);
   const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
-  const vaultPda = deriveLpVaultPda(collateralMint);
+  const vaultPda = deriveLpVaultPda(params.vaultId ?? 0, collateralMint);
   const lpSignerPda = deriveVaultLpSignerPda(vaultPda);
   const marketRulePda = deriveMarketRulePda(params.market);
   const allocPda = deriveVaultAllocPda(vaultPda, params.market);

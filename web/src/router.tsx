@@ -8,9 +8,6 @@ const TokenDetailView = lazy(() =>
 const OutcomeDetailView = lazy(() =>
   import("./pages/outcome-detail.page").then((m) => ({ default: m.OutcomeDetailView }))
 );
-const AgentWalletView = lazy(() =>
-  import("./pages/wallet.page").then((m) => ({ default: m.AgentWalletView }))
-);
 const TrySandboxView = lazy(() =>
   import("./pages/outcomes.page").then((m) => ({ default: m.TrySandboxView }))
 );
@@ -20,16 +17,17 @@ const StatsView = lazy(() =>
 const VaultsView = lazy(() =>
   import("./pages/vaults.page").then((m) => ({ default: m.VaultsView }))
 );
+const VaultDetailView = lazy(() =>
+  import("./pages/vault-detail.page").then((m) => ({ default: m.VaultDetailView }))
+);
 
-export type AppRoute = "trade" | "outcomes" | "vaults" | "stats" | "wallet";
+export type AppRoute = "trade" | "outcomes" | "vaults" | "stats";
 
 export const ROUTES = {
   trade: "/trade",
   outcomes: "/outcomes",
   vaults: "/vaults",
   stats: "/stats",
-  wallet: "/wallet",
-  walletSecurity: "/wallet/security",
 } as const;
 
 export interface NavItemConfig {
@@ -53,9 +51,8 @@ export function useAppRouter() {
   const route: AppRoute = useMemo(() => {
     const clean = (location.pathname.replace(/\/+$/, "") || "/").toLowerCase();
     if (clean === "/outcomes" || clean.startsWith("/outcomes/")) return "outcomes";
-    if (clean === "/vaults") return "vaults";
+    if (clean === "/vaults" || clean.startsWith("/vaults/")) return "vaults";
     if (clean === "/stats") return "stats";
-    if (clean === "/wallet" || clean === "/wallet/security") return "wallet";
     return "trade";
   }, [location.pathname]);
 
@@ -120,27 +117,18 @@ function OutcomeDetailRoute({ navigate }: { navigate: (to: string) => void }) {
   );
 }
 
-export function MainViewport(props: MainViewportProps) {
-  const renderWalletView = (initialBottomTab: "positions" | "security") => (
-    <AgentWalletView
-      mainWalletAddress={props.mainWalletAddress}
-      agentWallet={props.agentWallet}
-      onAgentWalletChange={props.onAgentWalletChange}
-      permitActive={props.permitActive}
-      executionMode={props.executionMode}
-      onChangeExecutionMode={props.onChangeExecutionMode}
-      onChainPermit={props.onChainPermit}
-      initialBottomTab={initialBottomTab}
-      paperTrades={props.paperTrades}
-      onRefreshWallet={props.onRefreshWallet}
-      onSendPrompt={props.onSendPrompt}
-      onSaveSecuritySettings={props.onSaveSecuritySettings}
-      onRevokeSecurity={props.onRevokeSecurity}
-      securitySaving={props.securitySaving}
-      onOpenToken={(sym) => props.navigate(`${ROUTES.trade}/${sym}`)}
+function VaultDetailRoute({ navigate }: { navigate: (to: string) => void }) {
+  const { vaultId } = useParams<{ vaultId: string }>();
+  const parsed = Number(vaultId);
+  return (
+    <VaultDetailView
+      vaultId={Number.isFinite(parsed) && parsed >= 0 ? parsed : 0}
+      onBack={() => navigate(ROUTES.vaults)}
     />
   );
+}
 
+export function MainViewport(props: MainViewportProps) {
   return (
     <Suspense
       fallback={
@@ -176,9 +164,8 @@ export function MainViewport(props: MainViewportProps) {
         <Route path={ROUTES.outcomes} element={<TrySandboxView />} />
         <Route path={`${ROUTES.outcomes}/:marketId`} element={<OutcomeDetailRoute navigate={props.navigate} />} />
         <Route path={ROUTES.vaults} element={<VaultsView />} />
+        <Route path={`${ROUTES.vaults}/:vaultId`} element={<VaultDetailRoute navigate={props.navigate} />} />
         <Route path={ROUTES.stats} element={<StatsView />} />
-        <Route path={ROUTES.wallet} element={renderWalletView("positions")} />
-        <Route path={ROUTES.walletSecurity} element={renderWalletView("security")} />
         <Route path="*" element={<Navigate to={ROUTES.trade} replace />} />
       </Routes>
     </Suspense>

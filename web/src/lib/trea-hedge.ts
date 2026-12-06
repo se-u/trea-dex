@@ -92,17 +92,15 @@ export async function fetchMarketRulesMap(connection: Connection): Promise<Map<s
   const map = new Map<string, MarketRuleInfo>();
   const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
   const discHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("account:MarketRule"));
-  const discB64 = Buffer.from(new Uint8Array(discHash).slice(0, 8)).toString("base64");
+  const discBuf = Buffer.from(new Uint8Array(discHash).slice(0, 8));
 
   const accounts = await connection
-    .getProgramAccounts(resolverProgramId, {
-      filters: [{ memcmp: { offset: 0, bytes: discB64, encoding: "base64" } }],
-    })
+    .getProgramAccounts(resolverProgramId, { commitment: "confirmed" })
     .catch(() => []);
 
   for (const { pubkey, account } of accounts) {
     const data = Buffer.from(account.data);
-    if (data.length < 146) continue;
+    if (data.length < 146 || !data.subarray(0, 8).equals(discBuf)) continue;
     const market = new PublicKey(data.subarray(8, 40)).toBase58();
     const targetRaw = Number(data.readBigInt64LE(104));
     const targetExp = data.readInt32LE(112);

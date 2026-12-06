@@ -35,7 +35,20 @@ pub fn compute_withdraw_amount(shares: u128, total_assets: u64, total_shares: u1
     u64::try_from(out).map_err(|_| error!(ResolverError::MathOverflow))
 }
 
+pub fn compute_performance_fee(profit_usdc: u64, operator_fee_bps: u16) -> Result<u64> {
+    if profit_usdc == 0 || operator_fee_bps == 0 {
+        return Ok(0);
+    }
+    let fee = (profit_usdc as u128)
+        .checked_mul(operator_fee_bps as u128)
+        .ok_or(ResolverError::MathOverflow)?
+        .checked_div(10_000)
+        .ok_or(ResolverError::MathOverflow)?;
+    u64::try_from(fee).map_err(|_| error!(ResolverError::MathOverflow))
+}
+
 #[derive(Accounts)]
+#[instruction(vault_id: u64)]
 pub struct InitializeLpVault<'info> {
     #[account(mut)]
     pub admin_authority: Signer<'info>,
@@ -54,7 +67,7 @@ pub struct InitializeLpVault<'info> {
         init,
         payer = admin_authority,
         space = LpVault::LEN,
-        seeds = [LP_VAULT_SEED, collateral_mint.key().as_ref()],
+        seeds = [LP_VAULT_SEED, collateral_mint.key().as_ref(), &vault_id.to_le_bytes()],
         bump
     )]
     pub vault: Account<'info, LpVault>,
@@ -64,11 +77,18 @@ pub struct InitializeLpVault<'info> {
 
 pub fn initialize_lp_vault(
     ctx: Context<InitializeLpVault>,
+    vault_id: u64,
+    name: [u8; 32],
+    operator_fee_bps: u16,
     max_allocation_per_market_bps: u16,
     min_idle_buffer_bps: u16,
     min_seconds_to_expiry: i64,
     alloc_cooldown_secs: i64,
 ) -> Result<()> {
+    require!(
+        operator_fee_bps <= 2000,
+        ResolverError::InvalidVaultConfig
+    );
     require!(
         max_allocation_per_market_bps > 0 && max_allocation_per_market_bps <= 5000,
         ResolverError::InvalidVaultConfig
@@ -86,7 +106,9 @@ pub fn initialize_lp_vault(
     let mint_key = ctx.accounts.collateral_mint.key();
     read_token_account(&ctx.accounts.vault_usdc.to_account_info(), &mint_key, &vault_key)?;
 
+    let now = Clock::get()?.unix_timestamp;
     let vault = &mut ctx.accounts.vault;
+    vault.vault_id = vault_id;
     vault.admin_authority = ctx.accounts.admin_authority.key();
     vault.keeper_authority = ctx.accounts.keeper_authority.key();
     vault.collateral_mint = mint_key;
@@ -99,6 +121,11 @@ pub fn initialize_lp_vault(
     vault.min_idle_buffer_bps = min_idle_buffer_bps;
     vault.min_seconds_to_expiry = min_seconds_to_expiry;
     vault.alloc_cooldown_secs = alloc_cooldown_secs;
+    vault.operator_fee_bps = operator_fee_bps;
+    vault.accrued_operator_fees = 0;
+    vault.is_protocol = vault_id == 0;
+    vault.created_at = now;
+    vault.name = name;
     vault.paused = false;
     vault.bump = ctx.bumps.vault;
 
@@ -158,7 +185,7 @@ pub struct DepositVault<'info> {
 
     #[account(
         mut,
-        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref()],
+        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref(), &vault.vault_id.to_le_bytes()],
         bump = vault.bump,
     )]
     pub vault: Account<'info, LpVault>,
@@ -235,7 +262,7 @@ pub struct WithdrawVault<'info> {
 
     #[account(
         mut,
-        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref()],
+        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref(), &vault.vault_id.to_le_bytes()],
         bump = vault.bump,
     )]
     pub vault: Account<'info, LpVault>,
@@ -279,8 +306,9 @@ pub fn withdraw_vault(ctx: Context<WithdrawVault>, shares_to_burn: u128) -> Resu
     require!(vault.idle_usdc >= amount_out, ResolverError::InsufficientVaultIdleLiquidity);
 
     let mint_key = vault.collateral_mint;
+    let vault_id_le = vault.vault_id.to_le_bytes();
     let bump = vault.bump;
-    let vault_seeds: &[&[u8]] = &[LP_VAULT_SEED, mint_key.as_ref(), &[bump]];
+    let vault_seeds: &[&[u8]] = &[LP_VAULT_SEED, mint_key.as_ref(), &vault_id_le, &[bump]];
 
     spl_token_transfer(
         &ctx.accounts.token_program.to_account_info(),
@@ -306,7 +334,7 @@ pub struct AllocateToMarket<'info> {
     #[account(
         mut,
         has_one = keeper_authority @ ResolverError::UnauthorizedVaultSigner,
-        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref()],
+        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref(), &vault.vault_id.to_le_bytes()],
         bump = vault.bump,
     )]
     pub vault: Account<'info, LpVault>,
@@ -410,9 +438,10 @@ pub fn allocate_to_market(ctx: Context<AllocateToMarket>, amount_usdc: u64) -> R
     require!(new_principal <= max_per_market, ResolverError::AllocationCapExceeded);
 
     let mint_key = vault.collateral_mint;
+    let vault_id_le = vault.vault_id.to_le_bytes();
     let vault_key = vault.key();
     let bump = vault.bump;
-    let vault_seeds: &[&[u8]] = &[LP_VAULT_SEED, mint_key.as_ref(), &[bump]];
+    let vault_seeds: &[&[u8]] = &[LP_VAULT_SEED, mint_key.as_ref(), &vault_id_le, &[bump]];
     let lp_signer_bump = ctx.bumps.vault_lp_signer;
     let lp_signer_seeds: &[&[u8]] = &[LP_SIGNER_SEED, vault_key.as_ref(), &[lp_signer_bump]];
 
@@ -489,7 +518,7 @@ pub struct DeallocateFromMarket<'info> {
 
     #[account(
         mut,
-        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref()],
+        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref(), &vault.vault_id.to_le_bytes()],
         bump = vault.bump,
     )]
     pub vault: Account<'info, LpVault>,
@@ -657,11 +686,20 @@ pub fn deallocate_from_market(
     let returned_usdc = after_usdc.saturating_sub(before_usdc);
 
     let principal_reduced = returned_usdc.min(alloc.principal_usdc);
-    let pnl_delta = (returned_usdc as i128)
+    let realized_profit = returned_usdc.saturating_sub(principal_reduced);
+    let operator_fee = compute_performance_fee(realized_profit, vault.operator_fee_bps)?;
+    let net_returned = returned_usdc
+        .checked_sub(operator_fee)
+        .ok_or(ResolverError::MathOverflow)?;
+    let pnl_delta = (net_returned as i128)
         .checked_sub(principal_reduced as i128)
         .ok_or(ResolverError::MathOverflow)?;
 
-    vault.idle_usdc = vault.idle_usdc.checked_add(returned_usdc).ok_or(ResolverError::MathOverflow)?;
+    vault.idle_usdc = vault.idle_usdc.checked_add(net_returned).ok_or(ResolverError::MathOverflow)?;
+    vault.accrued_operator_fees = vault
+        .accrued_operator_fees
+        .checked_add(operator_fee)
+        .ok_or(ResolverError::MathOverflow)?;
     vault.allocated_usdc = vault.allocated_usdc.saturating_sub(principal_reduced);
     vault.realized_pnl = vault
         .realized_pnl
@@ -674,6 +712,60 @@ pub fn deallocate_from_market(
         alloc.active = false;
     }
 
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ClaimOperatorFees<'info> {
+    pub admin_authority: Signer<'info>,
+
+    #[account(
+        mut,
+        has_one = admin_authority @ ResolverError::UnauthorizedVaultSigner,
+        seeds = [LP_VAULT_SEED, vault.collateral_mint.as_ref(), &vault.vault_id.to_le_bytes()],
+        bump = vault.bump,
+    )]
+    pub vault: Account<'info, LpVault>,
+
+    /// CHECK: Verified against `admin_authority` and `vault.collateral_mint`.
+    #[account(mut)]
+    pub admin_usdc: UncheckedAccount<'info>,
+
+    /// CHECK: Verified against `vault.vault_usdc`.
+    #[account(mut, address = vault.vault_usdc @ ResolverError::InvalidTokenAccount)]
+    pub vault_usdc: UncheckedAccount<'info>,
+
+    /// CHECK: SPL Token program.
+    #[account(address = SPL_TOKEN_PROGRAM_ID @ ResolverError::InvalidTokenAccount)]
+    pub token_program: UncheckedAccount<'info>,
+}
+
+pub fn claim_operator_fees(ctx: Context<ClaimOperatorFees>) -> Result<()> {
+    let vault = &mut ctx.accounts.vault;
+    let amount = vault.accrued_operator_fees;
+    require!(amount > 0, ResolverError::InvalidVaultAmount);
+
+    let mint_key = vault.collateral_mint;
+    read_token_account(
+        &ctx.accounts.admin_usdc.to_account_info(),
+        &mint_key,
+        &ctx.accounts.admin_authority.key(),
+    )?;
+
+    let vault_id_le = vault.vault_id.to_le_bytes();
+    let bump = vault.bump;
+    let vault_seeds: &[&[u8]] = &[LP_VAULT_SEED, mint_key.as_ref(), &vault_id_le, &[bump]];
+
+    spl_token_transfer(
+        &ctx.accounts.token_program.to_account_info(),
+        &ctx.accounts.vault_usdc.to_account_info(),
+        &ctx.accounts.admin_usdc.to_account_info(),
+        &vault.to_account_info(),
+        amount,
+        &[vault_seeds],
+    )?;
+
+    vault.accrued_operator_fees = 0;
     Ok(())
 }
 
@@ -692,6 +784,13 @@ mod tests {
 
         let out = compute_withdraw_amount(s2, total_assets, s1 + s2).unwrap();
         assert!(out <= 100_000_000);
+    }
+
+    #[test]
+    fn computes_performance_fee_only_on_profit() {
+        assert_eq!(compute_performance_fee(0, 1500).unwrap(), 0);
+        assert_eq!(compute_performance_fee(50_000_000, 0).unwrap(), 0);
+        assert_eq!(compute_performance_fee(20_000_000, 1000).unwrap(), 2_000_000);
     }
 
     #[test]

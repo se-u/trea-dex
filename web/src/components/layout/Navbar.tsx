@@ -189,7 +189,7 @@ export function Navbar({
             key={item.route}
             href={item.path}
             className={`px-3 py-1.5 rounded-lg text-[0.8rem] font-semibold transition-colors ${
-              activeRoute === item.route ? "text-mint" : "text-muted hover:text-ink"
+              activeRoute === item.route ? "text-ink" : "text-muted hover:text-ink"
             }`}
             onClick={(e) => {
               e.preventDefault();
@@ -221,7 +221,6 @@ export function Navbar({
         <WalletAccountMenu
           pollarAuth={pollarAuth}
           onOpenDeposit={() => setDepositOpen(true)}
-          onNavigateWallet={() => onNavigate(ROUTES.wallet)}
         />
       </div>
 

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import {
+  buildClaimOperatorFeesTx,
   buildDepositVaultTx,
   buildInitializeLpVaultTx,
   buildUpdateLpVaultConfigTx,
@@ -19,11 +20,25 @@ import { pmAmmKeys, vaultKeys } from "../../lib/queryKeys";
 export function useInitializeLpVaultMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (params: { connection: Connection; signer: Keypair }) => {
+    mutationFn: async (params: {
+      connection: Connection;
+      signer: Keypair;
+      vaultId?: number;
+      name?: string;
+      operatorFeeBps?: number;
+      keeperAuthority?: PublicKey;
+      maxAllocationPerMarketBps?: number;
+      minIdleBufferBps?: number;
+    }) => {
       await assertTradingAccountSolBalance(params.connection, params.signer.publicKey, MIN_PM_AMM_SOL_LAMPORTS);
       const { tx } = await buildInitializeLpVaultTx({
+        vaultId: params.vaultId ?? 0,
+        name: params.name,
+        operatorFeeBps: params.operatorFeeBps,
         adminAuthority: params.signer.publicKey,
-        keeperAuthority: params.signer.publicKey,
+        keeperAuthority: params.keeperAuthority ?? params.signer.publicKey,
+        maxAllocationPerMarketBps: params.maxAllocationPerMarketBps,
+        minIdleBufferBps: params.minIdleBufferBps,
       });
       return signAndSendTxWithKeypair(params.connection, tx, params.signer);
     },
@@ -37,11 +52,13 @@ export function useUpdateLpVaultConfigMutation() {
     mutationFn: async (params: {
       connection: Connection;
       signer: Keypair;
+      vaultId?: number;
       newKeeper?: PublicKey;
       paused?: boolean;
     }) => {
       await assertTradingAccountSolBalance(params.connection, params.signer.publicKey, MIN_PM_AMM_SOL_LAMPORTS);
       const tx = await buildUpdateLpVaultConfigTx({
+        vaultId: params.vaultId ?? 0,
         adminAuthority: params.signer.publicKey,
         newKeeper: params.newKeeper,
         paused: params.paused,
@@ -52,12 +69,33 @@ export function useUpdateLpVaultConfigMutation() {
   });
 }
 
+export function useClaimOperatorFeesMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { connection: Connection; signer: Keypair; vaultId?: number }) => {
+      await assertTradingAccountSolBalance(params.connection, params.signer.publicKey, MIN_PM_AMM_SOL_LAMPORTS);
+      const tx = await buildClaimOperatorFeesTx({
+        vaultId: params.vaultId ?? 0,
+        adminAuthority: params.signer.publicKey,
+      });
+      return signAndSendTxWithKeypair(params.connection, tx, params.signer);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: vaultKeys.all }),
+  });
+}
+
 export function useDepositVaultMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (params: { connection: Connection; signer: Keypair; amountUsdc: number }) => {
+    mutationFn: async (params: {
+      connection: Connection;
+      signer: Keypair;
+      vaultId?: number;
+      amountUsdc: number;
+    }) => {
       await assertTradingAccountSolBalance(params.connection, params.signer.publicKey, MIN_PM_AMM_SOL_LAMPORTS);
       const tx = await buildDepositVaultTx({
+        vaultId: params.vaultId ?? 0,
         owner: params.signer.publicKey,
         amountUsdc: params.amountUsdc,
       });
@@ -73,9 +111,15 @@ export function useDepositVaultMutation() {
 export function useWithdrawVaultMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (params: { connection: Connection; signer: Keypair; sharesToBurn: bigint }) => {
+    mutationFn: async (params: {
+      connection: Connection;
+      signer: Keypair;
+      vaultId?: number;
+      sharesToBurn: bigint;
+    }) => {
       await assertTradingAccountSolBalance(params.connection, params.signer.publicKey, MIN_PM_AMM_SOL_LAMPORTS);
       const tx = await buildWithdrawVaultTx({
+        vaultId: params.vaultId ?? 0,
         owner: params.signer.publicKey,
         sharesToBurn: params.sharesToBurn,
       });

@@ -3,6 +3,7 @@
 :root {
   /* Surface & Background */
   --bg-base: #0b1416;
+  --bg-base-gradient: linear-gradient(180deg, #0b1416 0%, #070d0f 60%, #040809 100%);
   --bg-surface: #0f1a1c;
   --bg-elevated: #1c2226;
   --bg-hover: #242c31;
@@ -57,8 +58,24 @@
   #root {
     min-height: 100%;
     background-color: var(--bg-base);
+    background-image: var(--bg-base-gradient);
+    background-attachment: fixed;
     color: var(--text-primary);
     font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer utilities {
+  .bg-card {
+    background-color: var(--bg-elevated);
+    background-image: linear-gradient(
+      145deg,
+      rgba(28, 34, 38, 0.92) 0%,
+      rgba(16, 22, 25, 0.84) 55%,
+      rgba(8, 13, 15, 0.94) 100%
+    );
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 }

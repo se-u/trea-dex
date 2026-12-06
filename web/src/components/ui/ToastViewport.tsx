@@ -35,12 +35,8 @@ export function ToastViewport() {
             role="status"
             onClick={isError ? () => handleCopyError(toast.id, toast.title, toast.message) : undefined}
             title={isError ? "Click to copy full error message" : undefined}
-            className={`pointer-events-auto flex items-start gap-3 px-3.5 py-2.5 rounded-xl bg-panel border shadow-2xl ${
-              isError
-                ? "border-red/50 cursor-pointer hover:bg-hover transition-colors"
-                : toast.variant === "success"
-                ? "border-mint/50"
-                : "border-border"
+            className={`pointer-events-auto flex items-start gap-3 px-3.5 py-2.5 rounded-xl bg-gradient-to-br from-[#20262a]/85 via-[#13181b]/82 to-[#090c0e]/90 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.68),0_2px_10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] ${
+              isError ? "cursor-pointer hover:brightness-110 transition-all duration-150" : ""
             }`}
           >
             <div className="min-w-0 flex-1">

@@ -56,7 +56,7 @@ export function TradeMilestoneToast({
   return (
     <div
       role="status"
-      className="pointer-events-auto rounded-xl border border-[#1e2f33] bg-[#121d20] px-4 py-3 shadow-2xl"
+      className="pointer-events-auto rounded-xl bg-gradient-to-br from-[#20262a]/85 via-[#13181b]/82 to-[#090c0e]/90 px-4 py-3 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.68),0_2px_10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]"
     >
       <div className="mb-2 flex items-center justify-between">
         <span className="font-mono text-[11px] font-semibold uppercase tracking-wide" style={{ color: ACCENT }}>

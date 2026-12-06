@@ -9,14 +9,21 @@ export type BadgeVariant =
   | "mint"
   | "red";
 
+const MINT_SKEUOMORPH =
+  "border-gold/35 bg-gradient-to-r from-gold-bg to-gold-bg-end text-gold-ink shadow-[inset_0_1px_1px_rgba(255,225,185,0.22),inset_0_-1px_2px_rgba(0,0,0,0.75)]";
+const ROSE_SKEUOMORPH =
+  "border-short/35 bg-gradient-to-r from-[#281217] to-[#36181f] text-short shadow-[inset_0_1px_1px_rgba(255,190,200,0.18),inset_0_-1px_2px_rgba(0,0,0,0.75)]";
+
 const VARIANT_CLASSES: Record<BadgeVariant, string> = {
-  emerald: "border-long/30 bg-long/10 text-long",
-  amber: "border-amber/30 bg-amber/10 text-amber",
-  rose: "border-short/30 bg-short/10 text-short",
-  cyan: "border-mint/30 bg-mint/10 text-mint",
-  neutral: "border-border bg-card text-muted",
-  mint: "border-mint/30 bg-mint/10 text-mint",
-  red: "border-short/30 bg-short/10 text-short",
+  emerald: MINT_SKEUOMORPH,
+  amber:
+    "border-amber/35 bg-gradient-to-r from-[#261d0d] to-[#332611] text-amber shadow-[inset_0_1px_1px_rgba(255,220,150,0.2),inset_0_-1px_2px_rgba(0,0,0,0.75)]",
+  rose: ROSE_SKEUOMORPH,
+  cyan: MINT_SKEUOMORPH,
+  neutral:
+    "border-border-hover bg-gradient-to-b from-hover/80 to-card text-muted shadow-[inset_0_1px_1px_rgba(255,255,255,0.08),inset_0_-1px_2px_rgba(0,0,0,0.65)]",
+  mint: MINT_SKEUOMORPH,
+  red: ROSE_SKEUOMORPH,
 };
 
 export interface BadgeProps extends React.ComponentPropsWithoutRef<"span"> {

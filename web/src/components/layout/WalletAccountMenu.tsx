@@ -21,7 +21,6 @@ import { SOLANA_RPC_URL } from "../../config";
 interface WalletAccountMenuProps {
   pollarAuth?: PollarAuthContextValue;
   onOpenDeposit?: () => void;
-  onNavigateWallet?: () => void;
 }
 
 function shortAddr(addr: string): string {
@@ -33,7 +32,6 @@ function shortAddr(addr: string): string {
 export function WalletAccountMenu({
   pollarAuth,
   onOpenDeposit,
-  onNavigateWallet,
 }: WalletAccountMenuProps) {
   const { publicKey, connected: walletConnected, wallet, disconnect } = useWallet();
   const { setVisible } = useWalletModal();
@@ -172,7 +170,7 @@ export function WalletAccountMenu({
                   ).toFixed(2)}`}
             </p>
 
-            <div className="mt-4 grid grid-cols-3 gap-2">
+            <div className="mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -182,16 +180,6 @@ export function WalletAccountMenu({
                 className="cursor-pointer rounded-full border border-mint/60 bg-gradient-to-b from-mint to-mint-hover py-1.5 text-xs font-semibold text-surface transition hover:brightness-105"
               >
                 Deposit
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onNavigateWallet?.();
-                }}
-                className="cursor-pointer rounded-full bg-card py-1.5 text-xs font-medium text-ink transition hover:bg-hover"
-              >
-                Withdraw
               </button>
               <button
                 type="button"
@@ -348,33 +336,6 @@ export function WalletAccountMenu({
                 </div>
               </button>
             )}
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                onNavigateWallet?.();
-              }}
-              className="flex cursor-pointer items-center justify-between px-4 py-2.5 text-left text-xs transition hover:bg-white/[0.04]"
-            >
-              <div className="flex items-center gap-2.5 text-ink">
-                <span className="text-muted">
-                  <WalletIcon size={15} />
-                </span>
-                <span>Sub-account Management</span>
-              </div>
-              <svg
-                className="h-3.5 w-3.5 text-muted"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <path d="m9 18 6-6-6-6" />
-              </svg>
-            </button>
 
             {isNative && isPollar && pollarAuth && (
               <button
