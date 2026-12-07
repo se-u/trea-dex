@@ -1,31 +1,32 @@
 @import "tailwindcss";
 
 :root {
-  /* Surface & Background */
-  --bg-base: #0b1416;
-  --bg-base-gradient: linear-gradient(180deg, #0b1416 0%, #070d0f 60%, #040809 100%);
-  --bg-surface: #0f1a1c;
-  --bg-elevated: #1c2226;
-  --bg-hover: #242c31;
+  /* Surface & Background (Solana Obsidian Slate) */
+  --bg-base: #090b10;
+  --bg-base-gradient: linear-gradient(180deg, #090b10 0%, #06080d 60%, #030407 100%);
+  --bg-surface: #0e1118;
+  --bg-elevated: #151924;
+  --bg-hover: #1e2433;
 
   /* Border & Text Hierarchy */
-  --border-subtle: #283036;
-  --border-strong: #364048;
-  --border-handle: #414d56;
-  --text-primary: #e6f1f2;
-  --text-muted: #7d9296;
+  --border-subtle: #242a3b;
+  --border-strong: #323a50;
+  --border-handle: #3e4863;
+  --text-primary: #eef2ff;
+  --text-muted: #8b94ad;
 
-  /* Brand Accent (Unified Mint-Teal) */
-  --accent-primary: #50d2c1;
-  --accent-primary-hover: #3fc2b1;
-  --accent-primary-ink: #c6f7f0;
-  --accent-primary-bg: #102426;
-  --accent-primary-bg-end: #163336;
+  /* Brand Accent (Solana Green #14F195 + Purple #9945FF) */
+  --accent-primary: #14f195;
+  --accent-primary-hover: #10d882;
+  --accent-primary-ink: #f3e8ff;
+  --accent-primary-bg: #17112b;
+  --accent-primary-bg-end: #241945;
+  --accent-solana-purple: #9945ff;
 
   /* Semantic Trading & Shield Colors */
-  --color-long: #50d2c1;
+  --color-long: #14f195;
   --color-short: #ed7088;
-  --color-shield: #50d2c1;
+  --color-shield: #14f195;
   --color-warning: #f59e0b;
 }
 
@@ -71,9 +72,9 @@
     background-color: var(--bg-elevated);
     background-image: linear-gradient(
       145deg,
-      rgba(28, 34, 38, 0.92) 0%,
-      rgba(16, 22, 25, 0.84) 55%,
-      rgba(8, 13, 15, 0.94) 100%
+      rgba(21, 25, 36, 0.92) 0%,
+      rgba(14, 17, 24, 0.86) 55%,
+      rgba(7, 9, 14, 0.94) 100%
     );
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);

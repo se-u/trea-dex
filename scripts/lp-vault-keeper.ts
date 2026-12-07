@@ -33,7 +33,7 @@ import {
 
 loadRootEnv();
 
-const RPC_URL = envStr(["SOLANA_RPC_URL", "SURFPOOL_RPC_URL"], "http://127.0.0.1:8899");
+const RPC_URL = envStr(["SOLANA_RPC_URL"], "http://127.0.0.1:8899");
 const POLL_MS = envNum("LP_KEEPER_POLL_MS", 15_000);
 const TARGET_POOL_DEPTH_USDC = envNum("LP_TARGET_DEPTH_USDC", 200);
 const MIN_ALLOCATE_USDC = envNum("LP_MIN_ALLOCATE_USDC", 5);

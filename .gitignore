@@ -23,3 +23,7 @@ test-ledger/
 .turbo/
 .vite/
 .env.backup
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+.beads-credential-key

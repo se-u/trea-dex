@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { getActiveRpcPreset, RPC_PRESETS, setActiveRpcPreset, SOLANA_RPC_URL } from "../config";
-import { Select } from "./ui";
+import { useAppStore } from "../store/useAppStore";
+import { CoinGeckoAttribution, Select } from "./ui";
 
 type RpcHealth = "checking" | "online" | "offline";
 
 export function RpcStatusBar() {
   const active = getActiveRpcPreset();
+  const cgAnchor = useAppStore((s) => s.cgAnchor);
   const [health, setHealth] = useState<RpcHealth>("checking");
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
@@ -86,6 +88,26 @@ export function RpcStatusBar() {
         className="px-1.5 py-0.5 font-medium text-mint"
       />
       </div>
+      {cgAnchor && (
+        <div className="hidden items-center gap-2.5 px-3 py-1.5 font-mono text-[10.5px] tabular-nums sm:flex">
+          <span className="text-muted">
+            CG Anchor ({cgAnchor.asset}){" "}
+            <strong className="font-semibold text-ink">${cgAnchor.spotPrice.toFixed(2)}</strong>
+          </span>
+          {cgAnchor.basisPct !== null && (
+            <span
+              className={
+                Math.abs(cgAnchor.basisPct) >= 0.35 ? "font-semibold text-amber" : "text-mint"
+              }
+            >
+              {cgAnchor.basisPct >= 0 ? "+" : ""}
+              {cgAnchor.basisPct.toFixed(2)}% basis
+            </span>
+          )}
+          <span className="h-3 w-px bg-border" />
+          <CoinGeckoAttribution prefix="Data provided by" className="font-sans" />
+        </div>
+      )}
     </div>
   );
 }

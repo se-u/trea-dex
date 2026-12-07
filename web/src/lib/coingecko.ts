@@ -112,11 +112,11 @@ export async function fetchCoinGeckoOhlc(
   if (!coinId) return null;
 
   const days =
-    interval === "1m" || interval === "5m" || interval === "15m"
+    interval === "30m" || interval === "1m" || interval === "5m" || interval === "15m"
       ? "1"
-      : interval === "4h"
-      ? "14"
-      : "7";
+      : interval === "1d"
+      ? "30"
+      : "14";
 
   const proxied = await fetchCgProxy(`/coins/${coinId}/ohlc`, {
     vs_currency: "usd",
@@ -125,7 +125,7 @@ export async function fetchCoinGeckoOhlc(
   const rows = proxied?.data;
   if (!Array.isArray(rows) || rows.length === 0) return null;
 
-  return rows
+  const parsed = rows
     .filter((r: unknown): r is [number, number, number, number, number] => Array.isArray(r) && r.length >= 5)
     .map(([tsMs, open, high, low, close]) => ({
       time: Math.floor(tsMs / 1000),
@@ -135,6 +135,22 @@ export async function fetchCoinGeckoOhlc(
       close: Number(close),
       volume: 0,
     }));
+
+  if (interval !== "1d") return parsed;
+
+  const daily = new Map<number, TokenChartCandle>();
+  for (const c of parsed) {
+    const dayBucket = Math.floor(c.time / 86400) * 86400;
+    const prev = daily.get(dayBucket);
+    if (!prev) {
+      daily.set(dayBucket, { ...c, time: dayBucket });
+    } else {
+      prev.high = Math.max(prev.high, c.high);
+      prev.low = Math.min(prev.low, c.low);
+      prev.close = c.close;
+    }
+  }
+  return Array.from(daily.values()).sort((a, b) => a.time - b.time);
 }
 
 export async function fetchCoinGeckoSpotPrices(): Promise<Record<string, number>> {

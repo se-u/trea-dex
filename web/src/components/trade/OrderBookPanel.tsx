@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Select, Tabs } from "../ui";
+import { CoinGeckoAttribution, Select, Tabs } from "../ui";
 import type { TokenChartCandle } from "./TokenTradingChart";
 
 export interface LiveTradeTick {
@@ -23,6 +23,8 @@ interface OrderBookPanelProps {
   bids: OrderBookRow[];
   spread: number;
   spreadPct?: number;
+  markPrice?: number | null;
+  oraclePrice?: number | null;
   candles: TokenChartCandle[];
   trades?: LiveTradeTick[];
   fundingRate?: number;
@@ -30,6 +32,7 @@ interface OrderBookPanelProps {
   nSigFigs?: number;
   onChangeSigFigs?: (val: number) => void;
   wsConnected?: boolean;
+  onSelectPrice?: (price: number) => void;
 }
 
 export function OrderBookPanel({
@@ -40,6 +43,8 @@ export function OrderBookPanel({
   bids,
   spread,
   spreadPct = 0,
+  markPrice = null,
+  oraclePrice = null,
   candles,
   trades = [],
   fundingRate,
@@ -47,9 +52,29 @@ export function OrderBookPanel({
   nSigFigs = 4,
   onChangeSigFigs,
   wsConnected = false,
+  onSelectPrice,
 }: OrderBookPanelProps) {
   const rowsAreaRef = useRef<HTMLDivElement>(null);
   const [rowsPerSide, setRowsPerSide] = useState(8);
+  const prevMarkRef = useRef<number | null>(null);
+  const [tickDir, setTickDir] = useState<"up" | "down">("up");
+
+  const displayMark =
+    markPrice && markPrice > 0
+      ? markPrice
+      : asks[0]?.price && bids[0]?.price
+        ? (asks[0].price + bids[0].price) / 2
+        : 0;
+  const displayOracle = oraclePrice && oraclePrice > 0 ? oraclePrice : displayMark + spread;
+
+  useEffect(() => {
+    if (displayMark > 0 && prevMarkRef.current !== null && displayMark !== prevMarkRef.current) {
+      setTickDir(displayMark > prevMarkRef.current ? "up" : "down");
+    }
+    if (displayMark > 0) {
+      prevMarkRef.current = displayMark;
+    }
+  }, [displayMark]);
 
   useEffect(() => {
     const el = rowsAreaRef.current;
@@ -100,7 +125,7 @@ export function OrderBookPanel({
   })();
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col gap-2 border border-border bg-panel rounded-xl p-3 select-none">
+    <div className="relative flex h-full min-h-0 flex-col gap-2 border border-border bg-card rounded-xl p-3 select-none">
       <Tabs
         variant="underline"
         fullWidth
@@ -152,6 +177,7 @@ export function OrderBookPanel({
               return (
                 <div
                   key={`ask-${idx}`}
+                  onClick={() => onSelectPrice?.(Number(row.price.toFixed(priceDecimals)))}
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     setHovered({
@@ -187,11 +213,34 @@ export function OrderBookPanel({
               })}
             </div>
 
-          <div className="my-1 flex items-center justify-between border-y border-white/5 px-2 py-1.5 text-[11px]">
-            <span className="font-semibold text-short">
-              Spread {spread.toFixed(priceDecimals)}
+          <div
+            className="my-1.5 flex items-center gap-3 border-y border-white/5 px-2 py-1.5 font-mono tabular-nums"
+            title={`Spread: ${spread.toFixed(priceDecimals)} (${spreadPct.toFixed(3)}%)`}
+          >
+            <span
+              className={`inline-flex items-center gap-1 text-sm font-bold tracking-tight ${
+                tickDir === "up" ? "text-long" : "text-short"
+              }`}
+            >
+              <span>
+                {displayMark.toLocaleString(undefined, {
+                  minimumFractionDigits: priceDecimals,
+                  maximumFractionDigits: priceDecimals,
+                })}
+              </span>
+              <span aria-hidden="true">{tickDir === "up" ? "↑" : "↓"}</span>
             </span>
-            <span className="text-muted">{spreadPct.toFixed(3)}%</span>
+            {displayOracle > 0 && (
+              <span
+                className="border-b border-dashed border-muted/60 text-xs font-medium text-muted"
+                title="Oracle Price"
+              >
+                {displayOracle.toLocaleString(undefined, {
+                  minimumFractionDigits: priceDecimals,
+                  maximumFractionDigits: priceDecimals,
+                })}
+              </span>
+            )}
           </div>
 
             <div className="flex flex-col">
@@ -203,6 +252,7 @@ export function OrderBookPanel({
               return (
                 <div
                   key={`bid-${idx}`}
+                  onClick={() => onSelectPrice?.(Number(row.price.toFixed(priceDecimals)))}
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     setHovered({
@@ -265,14 +315,9 @@ export function OrderBookPanel({
             </div>
           )}
 
-          {fundingRate !== undefined && (
-            <div className="mt-1 flex items-center justify-between rounded bg-card px-2 py-1 text-[10.5px]">
-              <span className="text-muted">Funding (1h)</span>
-              <span className={fundingRate >= 0 ? "text-mint" : "text-red"}>
-                {(fundingRate * 100).toFixed(4)}%
-              </span>
-            </div>
-          )}
+          <div className="mt-1 flex items-center justify-end border-t border-border/50 px-1 pt-1.5">
+            <CoinGeckoAttribution prefix="Orderbook depth provided by" />
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-1 font-mono text-[11px]">

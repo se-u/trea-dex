@@ -4,7 +4,7 @@ const corsHeaders = {
 };
 
 // trea_core: permit + vault + conditional-order program (programs/trea-core).
-const PROGRAM_ID = "AbnSM5AnHMmLEymv2KbEYWK8VVSZUouDnSVVpKhnLUWe";
+const PROGRAM_ID = "E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE";
 
 const ASSETS = {
   SOL: {

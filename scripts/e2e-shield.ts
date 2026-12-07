@@ -2,10 +2,12 @@ import crypto from "crypto";
 import { AnchorProvider, type Wallet } from "@coral-xyz/anchor";
 import {
   Connection,
+  Ed25519Program,
   Keypair,
   PublicKey,
   sendAndConfirmTransaction,
   SYSVAR_CLOCK_PUBKEY,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
   Transaction,
   TransactionInstruction,
 } from "@solana/web3.js";
@@ -23,7 +25,7 @@ import {
 } from "../web/src/lib/trea-hedge";
 import { buildOpenDriftPerpTx } from "../web/src/lib/velocity-perps";
 
-const RPC_URL = process.env.SURFPOOL_RPC_URL || "http://127.0.0.1:8899";
+const RPC_URL = process.env.SOLANA_RPC_URL || "http://127.0.0.1:8899";
 const PM_PROGRAM_ID = new PublicKey(PM_AMM_PROGRAM_ID);
 const RESOLVER_PROGRAM_ID = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
 const VELOCITY_SOL_ORACLE = new PublicKey("2k3UHX6ehRFzx5fTVvbL6FwXhMjkucjJDL9MuVKLo8TV");
@@ -33,14 +35,14 @@ function makeWallet(kp: Keypair): Wallet {
   return {
     publicKey: kp.publicKey,
     payer: kp,
-    signTransaction: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(
+    signTransaction: async <T extends { partialSign?: (...args: unknown[]) => void; sign?: (...args: unknown[]) => void }>(
       tx: T
     ) => {
       if ("version" in tx && typeof tx.sign === "function") tx.sign([kp]);
       else if (typeof tx.partialSign === "function") tx.partialSign(kp);
       return tx;
     },
-    signAllTransactions: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(
+    signAllTransactions: async <T extends { partialSign?: (...args: unknown[]) => void; sign?: (...args: unknown[]) => void }>(
       txs: T[]
     ) => {
       for (const tx of txs) {
@@ -185,6 +187,7 @@ function buildResolveZkTlsIx(params: {
       { pubkey: params.marketPk, isSigner: false, isWritable: true },
       { pubkey: params.reclaimVerifier, isSigner: false, isWritable: false },
       { pubkey: PM_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY, isSigner: false, isWritable: false },
     ],
     data,
   });
@@ -463,10 +466,16 @@ async function main() {
       claimData: { provider: "http", parameters: { url: sourceUrl }, context: { extractedParameters: { cutBps: "25" } } },
     })
   );
-  const witnessSig = Buffer.alloc(64, 0xab);
+  const ed25519Ix = Ed25519Program.createInstructionWithPrivateKey({
+    privateKey: traderKp.secretKey,
+    message: conditionHash,
+  });
+  // Ed25519Program data layout: 16B header + 32B pubkey + 64B signature + message
+  const witnessSig = Buffer.from(ed25519Ix.data.subarray(48, 112));
   await sendAndConfirmTransaction(
     conn,
     new Transaction().add(
+      ed25519Ix,
       buildResolveZkTlsIx({
         marketPk: built4.marketPda,
         reclaimVerifier: Keypair.generate().publicKey,

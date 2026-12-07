@@ -5,11 +5,11 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-trea_core = "AbnSM5AnHMmLEymv2KbEYWK8VVSZUouDnSVVpKhnLUWe"
+trea_core = "E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE"
 trea_hedge = "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y"
 
 [programs.devnet]
-trea_core = "AbnSM5AnHMmLEymv2KbEYWK8VVSZUouDnSVVpKhnLUWe"
+trea_core = "E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE"
 trea_hedge = "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y"
 
 [registry]

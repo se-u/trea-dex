@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_lang::system_program::{transfer, Transfer};
 
-use crate::constants::HEDGE_POLICY_SEED;
+use crate::constants::{HEDGE_POLICY_SEED, VELOCITY_PROGRAM_ID};
 use crate::errors::ResolverError;
 use crate::state::{HedgePolicy, MarketRule};
 
@@ -33,6 +33,16 @@ pub fn validate_hedge_policy_params(
         );
     }
 
+    Ok(())
+}
+
+pub fn validate_perp_user_pda(user: &Pubkey, perp_user: &Pubkey) -> Result<()> {
+    let subaccount_le = 0u16.to_le_bytes();
+    let (expected_pda, _) = Pubkey::find_program_address(
+        &[b"user", user.as_ref(), &subaccount_le],
+        &VELOCITY_PROGRAM_ID,
+    );
+    require_keys_eq!(*perp_user, expected_pda, ResolverError::InvalidPerpUser);
     Ok(())
 }
 
@@ -70,6 +80,8 @@ pub fn register_hedge_policy(
 ) -> Result<()> {
     let market_rule = &ctx.accounts.market_rule;
     require!(!market_rule.resolved, ResolverError::AlreadyResolved);
+
+    validate_perp_user_pda(&ctx.accounts.user.key(), &ctx.accounts.perp_user.key())?;
 
     validate_hedge_policy_params(
         is_long,
@@ -157,5 +169,16 @@ mod tests {
     #[test]
     fn zero_stake_is_rejected() {
         assert!(validate_hedge_policy_params(true, false, 100_00, 83_00, 85_00, 0).is_err());
+    }
+
+    #[test]
+    fn perp_user_pda_validation() {
+        let user = Pubkey::new_unique();
+        let (expected, _) = Pubkey::find_program_address(
+            &[b"user", user.as_ref(), &0u16.to_le_bytes()],
+            &VELOCITY_PROGRAM_ID,
+        );
+        assert!(validate_perp_user_pda(&user, &expected).is_ok());
+        assert!(validate_perp_user_pda(&user, &Pubkey::new_unique()).is_err());
     }
 }

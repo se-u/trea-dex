@@ -1,6 +1,7 @@
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import { confirmSignature } from "./confirmTx";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, PROGRAM_ID, SOLANA_RPC_URL, SPL_MINTS } from "../config";
+import { getActiveRpcPreset, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, PROGRAM_ID, RPC_PRESETS, SOLANA_RPC_URL, SPL_MINTS, SURFPOOL_PRESET_IDS, getExplorerAddressUrl } from "../config";
 import type { AgentWalletInfo, OnChainPermitInfo, WalletBalance } from "../types";
 import {
   deleteEncryptedSession,
@@ -300,12 +301,26 @@ export async function airdropSol(
 ): Promise<string> {
   const pubkey = new PublicKey(address);
   const sig = await connection.requestAirdrop(pubkey, Math.round(solAmount * LAMPORTS_PER_SOL));
-  await connection.confirmTransaction(sig, "confirmed");
+  await confirmSignature(connection, sig, "confirmed");
   return sig;
 }
 
-export function isSurfpoolRpc(rpcUrl = SOLANA_RPC_URL): boolean {
-  return rpcUrl.includes("127.0.0.1") || rpcUrl.includes("localhost");
+export function isSurfpoolRpc(rpcUrl?: string): boolean {
+  if (!rpcUrl) {
+    const active = getActiveRpcPreset();
+    if (SURFPOOL_PRESET_IDS.has(active.id)) return true;
+    rpcUrl = active.rpcUrl;
+  }
+  const normalized = rpcUrl.replace(/\/+$/, "");
+  const matchedPreset = RPC_PRESETS.find((preset) => preset.rpcUrl.replace(/\/+$/, "") === normalized);
+  if (matchedPreset) {
+    return SURFPOOL_PRESET_IDS.has(matchedPreset.id);
+  }
+  return (
+    normalized.includes("127.0.0.1") ||
+    normalized.includes("localhost") ||
+    normalized.includes("surfpool")
+  );
 }
 
 export async function surfpoolSetTokenAccount(
@@ -362,7 +377,7 @@ export async function fetchOnChainPermit(
     );
     const info = await connection.getAccountInfo(permitPda, "confirmed");
     const pdaAddress = permitPda.toBase58();
-    const explorerUrl = `https://explorer.solana.com/address/${pdaAddress}`;
+    const explorerUrl = getExplorerAddressUrl(pdaAddress);
     if (!info || info.data.length < 116) {
       return {
         exists: false,

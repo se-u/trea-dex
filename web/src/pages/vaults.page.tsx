@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Connection } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { SOLANA_RPC_URL } from "../config";
+import { SOLANA_RPC_URL, getExplorerTxUrl } from "../config";
 import { getTradingKeypair, touchTradingSession } from "../lib/tradingAccount";
 import { decodeMarketName, isMarketTradeable, marketState } from "../lib/predictive";
 import { computeWithdrawAmount, type LpVaultState } from "../lib/lpVault";
@@ -131,7 +131,7 @@ export function VaultsView() {
         variant: "success",
         title: "Added Pool Liquidity",
         message: `Deposited $${amt.toFixed(2)} USDC into ${marketNameMap.get(addr) || addr.slice(0, 8)}.`,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       showToast({
@@ -161,7 +161,7 @@ export function VaultsView() {
         variant: "success",
         title: "Withdrew Pool Liquidity",
         message: `Withdrew LP shares from ${marketNameMap.get(addr) || addr.slice(0, 8)}.`,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       showToast({
@@ -270,7 +270,7 @@ export function VaultsView() {
                           variant: "success",
                           title: "Protocol Vault #0 Initialized",
                           message: "Trea Auto-LP Vault is now active.",
-                          explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+                          explorerUrl: getExplorerTxUrl(sig),
                         });
                       } catch (err: any) {
                         showToast({

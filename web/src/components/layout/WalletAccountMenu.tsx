@@ -16,7 +16,7 @@ import {
 } from "../ui/Icons";
 import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import { useAppStore } from "../../store/useAppStore";
-import { SOLANA_RPC_URL } from "../../config";
+import { SOLANA_RPC_URL, getExplorerAddressUrl } from "../../config";
 
 interface WalletAccountMenuProps {
   pollarAuth?: PollarAuthContextValue;
@@ -177,7 +177,7 @@ export function WalletAccountMenu({
                   setMenuOpen(false);
                   onOpenDeposit?.();
                 }}
-                className="cursor-pointer rounded-full border border-mint/60 bg-gradient-to-b from-mint to-mint-hover py-1.5 text-xs font-semibold text-surface transition hover:brightness-105"
+                className="cursor-pointer rounded-full border border-[#063320]/80 bg-gradient-to-b from-mint via-mint to-mint-hover py-1.5 text-xs font-semibold text-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.6),inset_0_-2px_0_rgba(0,0,0,0.28),0_1px_2px_rgba(0,0,0,0.45)] transition hover:brightness-105 active:translate-y-[0.5px] active:shadow-[inset_0_2px_3px_rgba(0,0,0,0.35)]"
               >
                 Deposit
               </button>
@@ -261,9 +261,8 @@ export function WalletAccountMenu({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const cluster = "";
                   window.open(
-                    `https://explorer.solana.com/address/${activeAddress}${cluster}`,
+                    getExplorerAddressUrl(activeAddress),
                     "_blank",
                     "noopener,noreferrer"
                   );

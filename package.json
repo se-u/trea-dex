@@ -3,16 +3,20 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev:backend": "pnpm --filter solana-trading-backend dev",
     "dev:web": "pnpm --filter trading-web dev",
-    "build:backend": "pnpm --filter solana-trading-backend build",
     "build:web": "pnpm --filter trading-web build",
     "build": "pnpm build:web",
-    "seed": "pnpm --filter solana-trading-backend seed",
     "test:api": "cd bruno && bru run --env local",
     "test:web": "vitest run",
     "test": "vitest run",
-    "typecheck": "pnpm build:web"
+    "e2e:perps": "npx tsx scripts/e2e-perps.ts",
+    "e2e:outcomes": "npx tsx scripts/e2e-outcomes.ts",
+    "e2e:shield": "npx tsx scripts/e2e-shield.ts",
+    "e2e:zktls": "npx tsx scripts/e2e-zktls.ts",
+    "e2e:vault": "npx tsx scripts/e2e-vault.ts",
+    "e2e:all": "pnpm e2e:perps && pnpm e2e:outcomes && pnpm e2e:shield && pnpm e2e:zktls && pnpm e2e:vault",
+    "typecheck": "pnpm build:web",
+    "verify": "cargo test && pnpm test && pnpm build:web"
   },
   "devDependencies": {
     "@reclaimprotocol/zk-fetch": "^2.1.0",

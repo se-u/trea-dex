@@ -100,6 +100,13 @@ pub mod trea_hedge {
         )
     }
 
+    pub fn configure_reclaim_verifier(
+        ctx: Context<ConfigureReclaimVerifier>,
+        witness_pubkey: [u8; 32],
+    ) -> Result<()> {
+        instructions::configure_reclaim_verifier(ctx, witness_pubkey)
+    }
+
     pub fn resolve_with_zktls(
         ctx: Context<ResolveWithZkTls>,
         claim_info_hash: [u8; 32],

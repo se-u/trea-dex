@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { ChevronDownIcon, TokenBadge } from "../ui/Icons";
 import { TickerSelectorPopover, type TickerOption } from "./TickerSelectorPopover";
 import { useNowMs } from "../../hooks/useCountdown";
@@ -61,6 +61,7 @@ export function TokenTickerHeader({
   outcomeOptions = [],
 }: TokenTickerHeaderProps) {
   const [selectorOpen, setSelectorOpen] = useState(false);
+  const triggerWrapRef = useRef<HTMLDivElement>(null);
 
   const changePoint =
     markPrice != null &&
@@ -99,9 +100,9 @@ export function TokenTickerHeader({
     fundingPct != null ? `${fundingPct >= 0 ? "+" : ""}${fundingPct.toFixed(4)}%` : "--";
 
   return (
-    <div className="relative flex flex-nowrap items-center gap-5 border-b border-white/[0.07] bg-panel rounded-xl px-3.5 py-2.5 text-xs text-white select-none">
+    <div className="relative z-40 flex flex-nowrap items-center gap-5 rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs text-white select-none">
       <div className="flex shrink-0 items-center gap-2">
-        <div className="relative">
+        <div ref={triggerWrapRef} className="relative">
           <button
             type="button"
             onClick={() => setSelectorOpen((prev) => !prev)}
@@ -127,6 +128,7 @@ export function TokenTickerHeader({
 
           <TickerSelectorPopover
             open={selectorOpen}
+            anchorRef={triggerWrapRef}
             currentSymbol={displaySymbol}
             outcomeOptions={outcomeOptions}
             onClose={() => setSelectorOpen(false)}

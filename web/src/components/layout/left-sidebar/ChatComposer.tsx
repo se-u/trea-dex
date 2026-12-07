@@ -49,7 +49,7 @@ export function ChatComposer({
         <textarea
           className="w-full bg-transparent text-xs text-ink placeholder:text-muted resize-none outline-none leading-relaxed"
           rows={2}
-          placeholder="Ask Treasol or execute via MCP... (e.g. swap 5 dollar dari sol ke dusdc)"
+          placeholder="Ask Treasol about markets, risk, or strategies..."
           value={currentPrompt}
           onChange={(e) => onPromptChange(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -76,34 +76,12 @@ export function ChatComposer({
             />
 
             {onChangeExecutionMode && (
-              <div
-                className="inline-flex items-center rounded-md bg-panel border border-border p-0.5"
-                role="group"
-                aria-label="Execution permission mode"
+              <span
+                className="inline-flex items-center rounded-md bg-panel border border-border px-2 py-1 text-[10px] font-medium text-muted cursor-not-allowed opacity-75"
+                title="Order execution from AI chat is not available yet — use the Trade terminal"
               >
-                <button
-                  type="button"
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
-                    executionMode === "ask" ? "bg-card text-ink" : "text-muted hover:text-ink"
-                  }`}
-                  onClick={() => onChangeExecutionMode("ask")}
-                  title="Ask mode: requires Approve click before trading"
-                >
-                  Ask
-                </button>
-                <button
-                  type="button"
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
-                    executionMode === "auto"
-                      ? "bg-mint/20 text-mint"
-                      : "text-muted hover:text-ink"
-                  }`}
-                  onClick={() => onChangeExecutionMode("auto")}
-                  title="Auto mode: executes within Security Settings limits"
-                >
-                  Auto
-                </button>
-              </div>
+                Order Exec: Not available yet
+              </span>
             )}
 
             <button

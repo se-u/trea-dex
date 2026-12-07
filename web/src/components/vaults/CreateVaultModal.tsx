@@ -5,6 +5,7 @@ import { ShieldIcon } from "../ui/Icons";
 import { useInitializeLpVaultMutation } from "../../hooks/mutations/useVaultMutations";
 import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import { useToastStore } from "../../store/useToastStore";
+import { getExplorerTxUrl } from "../../config";
 
 interface CreateVaultModalProps {
   open: boolean;
@@ -87,7 +88,7 @@ export function CreateVaultModal({
         variant: "success",
         title: "Community Vault Created",
         message: `${trimmedName} (#${nextVaultId}) is live on-chain.`,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
       onCreated?.(nextVaultId);
       onClose();

@@ -7,8 +7,10 @@ pub const LP_VAULT_SEED: &[u8] = b"lp_vault";
 pub const LP_SIGNER_SEED: &[u8] = b"lp_signer";
 pub const VAULT_DEPOSITOR_SEED: &[u8] = b"vault_depositor";
 pub const VAULT_ALLOC_SEED: &[u8] = b"vault_alloc";
+pub const RECLAIM_VERIFIER_SEED: &[u8] = b"reclaim_verifier";
 
 pub const PM_AMM_PROGRAM_ID: Pubkey = pubkey!("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
+pub const VELOCITY_PROGRAM_ID: Pubkey = pubkey!("vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P");
 pub const SPL_TOKEN_PROGRAM_ID: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 
 pub const VIRTUAL_SHARES_OFFSET: u128 = 1_000;

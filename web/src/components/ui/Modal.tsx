@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { CloseIcon } from "./Icons";
 import { IconButton } from "./IconButton";
 
@@ -41,7 +42,7 @@ export function Modal({
 
   if (!open) return null;
 
-  return (
+  const content = (
     <div
       data-ui="modal"
       role="presentation"
@@ -61,6 +62,8 @@ export function Modal({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }
 
 Modal.displayName = "Modal";

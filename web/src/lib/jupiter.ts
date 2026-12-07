@@ -119,6 +119,24 @@ async function fetchJupiterQuote(params: {
  * for the trading account. Prefers a compact 1-pool direct route (onlyDirectRoutes=true, maxAccounts=14)
  * with fallback to multi-hop (onlyDirectRoutes=false, maxAccounts=18).
  */
+async function syncSurfpoolClock(): Promise<void> {
+  if (!isSurfpoolRpc()) return;
+  try {
+    await fetch(SOLANA_RPC_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "surfnet_timeTravel",
+        params: [{ absoluteTimestamp: Date.now() + 2000 }],
+      }),
+    });
+  } catch {
+    // Best-effort clock sync for local Surfpool forks
+  }
+}
+
 export async function getJupiterSwapBuild(params: {
   connection: Connection;
   inputMint: string;
@@ -127,6 +145,7 @@ export async function getJupiterSwapBuild(params: {
   takerPubkey: PublicKey;
   slippageBps?: number;
 }): Promise<JupiterSwapBuild> {
+  await syncSurfpoolClock();
   const slippageBps = params.slippageBps ?? 50;
   let quote: JupiterQuote;
   try {

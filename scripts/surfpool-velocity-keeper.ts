@@ -15,6 +15,7 @@ import { ReclaimClient, transformForOnchain } from "@reclaimprotocol/zk-fetch";
 import {
   getPerpMarketPublicKeySync,
   getSpotMarketPublicKeySync,
+  getUserAccountPublicKeySync,
   getUserStatsAccountPublicKey,
   getVelocityStateAccountPublicKey,
   PerpMarkets,
@@ -25,7 +26,7 @@ import { envStr, loadRootEnv } from "./env";
 
 loadRootEnv();
 
-const RPC_URL = envStr(["SURFPOOL_RPC_URL", "SOLANA_RPC_URL"], "http://127.0.0.1:8899");
+const RPC_URL = envStr(["SOLANA_RPC_URL"], "http://127.0.0.1:8899");
 const VELOCITY_PROGRAM_ID = new PublicKey(
   envStr("VELOCITY_PROGRAM_ID", "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P")
 );
@@ -198,10 +199,41 @@ async function ensureKeeperFunded(conn: Connection, kp: Keypair): Promise<void> 
   }
 }
 
+const failedOrderCooldown = new Map<string, number>();
+
 async function fillOpenLimitOrders(conn: Connection, keeperKp: Keypair): Promise<number> {
-  const userAccounts = await conn.getProgramAccounts(VELOCITY_PROGRAM_ID, {
-    filters: [{ dataSize: 4496 }],
-  });
+  const authRaw = envStr("VELOCITY_KEEPER_AUTHORITIES", keeperKp.publicKey.toBase58()).trim();
+  let userAccounts: Array<{ pubkey: PublicKey; account: { data: Buffer | Uint8Array } }>;
+
+  if (authRaw === "*" || authRaw.toLowerCase() === "all") {
+    userAccounts = await conn.getProgramAccounts(VELOCITY_PROGRAM_ID, {
+      filters: [{ dataSize: 4496 }],
+    });
+  } else {
+    const authKeys = authRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const pdas: PublicKey[] = [];
+    for (const k of authKeys) {
+      try {
+        const authPk = new PublicKey(k);
+        pdas.push(getUserAccountPublicKeySync(VELOCITY_PROGRAM_ID, authPk, 0));
+        pdas.push(getUserAccountPublicKeySync(VELOCITY_PROGRAM_ID, authPk, 1));
+      } catch {
+        // ignore invalid pubkey entry
+      }
+    }
+    if (pdas.length === 0) return 0;
+    const infos = await conn.getMultipleAccountsInfo(pdas);
+    userAccounts = [];
+    for (let idx = 0; idx < pdas.length; idx++) {
+      const info = infos[idx];
+      if (info && info.data.length >= 4496) {
+        userAccounts.push({ pubkey: pdas[idx], account: { data: info.data } });
+      }
+    }
+  }
   if (userAccounts.length === 0) return 0;
 
   const statePda = await getVelocityStateAccountPublicKey(VELOCITY_PROGRAM_ID);
@@ -224,6 +256,8 @@ async function fillOpenLimitOrders(conn: Connection, keeperKp: Keypair): Promise
       if (status !== 1 || (orderType !== 0 && orderType !== 1) || marketType !== 1) continue;
 
       const orderId = data.readUInt32LE(base + 80);
+      const cooldownKey = `${userPda.toBase58()}:${orderId}`;
+      if ((failedOrderCooldown.get(cooldownKey) ?? 0) > Date.now()) continue;
       const marketIndex = data.readUInt16LE(base + 84);
       const market =
         PerpMarkets["mainnet-beta"].find((m) => m.marketIndex === marketIndex) ??
@@ -269,10 +303,11 @@ async function fillOpenLimitOrders(conn: Connection, keeperKp: Keypair): Promise
 
       try {
         await sendAndConfirmTransaction(conn, tx, [keeperKp], { commitment: "confirmed" });
+        failedOrderCooldown.delete(cooldownKey);
         filledCount++;
         console.log(`[keeper] filled limit order #${orderId} for user ${userPda.toBase58().slice(0, 8)}...`);
       } catch {
-        // Order price may not cross AMM yet; skip silently
+        failedOrderCooldown.set(cooldownKey, Date.now() + 60_000);
       }
     }
   }

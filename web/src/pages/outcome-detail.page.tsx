@@ -10,7 +10,7 @@ import {
   signAndSendTxWithKeypair,
 } from "../lib/pmAmmExec";
 import { useAppStore } from "../store/useAppStore";
-import { SOLANA_RPC_URL } from "../config";
+import { SOLANA_RPC_URL, getExplorerAddressUrl, getExplorerTxUrl } from "../config";
 import {
   decodeMarketName,
   marketState,
@@ -94,7 +94,6 @@ export function OutcomeDetailView({
   const [limitSubmitting, setLimitSubmitting] = useState(false);
   const [detailTab, setDetailTab] = useState<"position" | "rules" | "zktls" | "related">("rules");
   const showToast = useToastStore((s) => s.showToast);
-  const clusterParam = "mainnet-beta";
 
   const swapMutation = usePmAmmSwapMutation();
   const claimMutation = usePmAmmClaimWinningsMutation();
@@ -207,7 +206,7 @@ export function OutcomeDetailView({
         variant: "success",
         title: "Trading Account Funded",
         message: "Added SOL for gas & ATA rent to your Trading Account.",
-        explorerUrl: isSurfpoolRpc() ? undefined : `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       showToast({
@@ -237,7 +236,7 @@ export function OutcomeDetailView({
         variant: "success",
         title: `Bought ${side.toUpperCase()}`,
         message: `Swapped ${amountMusdc} USDC into ${side.toUpperCase()} shares.`,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       if (err instanceof InsufficientTradingSolError) {
@@ -266,7 +265,7 @@ export function OutcomeDetailView({
           variant: "success",
           title: "Winnings Claimed",
           message: "Claimed resolved market winnings.",
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
       } else {
         const bal = outcome === "yes" ? yesBal : noBal;
@@ -291,7 +290,7 @@ export function OutcomeDetailView({
           variant: "success",
           title: `Sold ${outcome.toUpperCase()}`,
           message: `Exited ${sellAmt.toFixed(2)} ${outcome.toUpperCase()} shares.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
       }
     } catch (err: any) {
@@ -440,7 +439,7 @@ export function OutcomeDetailView({
                     <div className="flex items-center justify-between px-3 py-2">
                       <span className="text-muted">Resolver Authority PDA</span>
                       <a
-                        href={`https://explorer.solana.com/address/${resolverPda}`}
+                        href={getExplorerAddressUrl(resolverPda)}
                         target="_blank"
                         rel="noreferrer"
                         className="font-mono text-mint hover:underline"
@@ -608,7 +607,7 @@ export function OutcomeDetailView({
                     variant: "success",
                     title: "Limit Outcome Order Placed",
                     message: `Placed ${side.toUpperCase()} Limit @ ${(opts.limitCents ?? yesPct).toFixed(1)}¢ on-chain.`,
-                    explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+                    explorerUrl: getExplorerTxUrl(sig),
                   });
                   await invalidatePmAmm();
                 } catch (err: any) {

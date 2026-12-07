@@ -1,4 +1,5 @@
 import type { TradeMilestone } from "../../lib/tradeMilestones";
+import { getExplorerTxUrl } from "../../config";
 
 interface TradeMilestoneToastProps {
   title?: string;
@@ -49,7 +50,6 @@ export function TradeMilestoneToast({
   steps,
   onRetry,
   onDismiss,
-  clusterParam = "mainnet-beta",
 }: TradeMilestoneToastProps) {
   const failed = steps.find((s) => s.status === "error");
 
@@ -97,7 +97,7 @@ export function TradeMilestoneToast({
               </div>
               {step.status === "done" && step.txSignature && (
                 <a
-                  href={`https://explorer.solana.com/tx/${step.txSignature}?cluster=${clusterParam}`}
+                  href={getExplorerTxUrl(step.txSignature)}
                   target="_blank"
                   rel="noreferrer"
                   className="font-mono text-[10.5px] hover:underline"

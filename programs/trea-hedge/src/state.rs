@@ -115,3 +115,14 @@ pub struct VaultMarketAllocation {
 impl VaultMarketAllocation {
     pub const LEN: usize = 8 + 32 + 32 + 8 + 8 + 1 + 1;
 }
+
+#[account]
+pub struct ReclaimVerifier {
+    pub authority: Pubkey,
+    pub witness_pubkey: [u8; 32],
+    pub bump: u8,
+}
+
+impl ReclaimVerifier {
+    pub const LEN: usize = 8 + 32 + 32 + 1;
+}

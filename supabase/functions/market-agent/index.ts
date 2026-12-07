@@ -292,7 +292,7 @@ function resolveGeminiModel(requested?: string): string {
 
 function buildArtifactFromSnapshot(
   artifactType: DecisionArtifact["type"],
-  params: {
+  rawParams: {
     asset: "SOL" | "BTC" | "ETH";
     side: "long" | "short";
     leverage: number;
@@ -301,12 +301,18 @@ function buildArtifactFromSnapshot(
   },
   ctx: OnChainContext
 ): DecisionArtifact {
+  const params = {
+    asset: rawParams.asset === "BTC" || rawParams.asset === "ETH" ? rawParams.asset : ("SOL" as const),
+    side: rawParams.side === "short" ? ("short" as const) : ("long" as const),
+    leverage: Math.min(20, Math.max(1, Number.isFinite(rawParams.leverage) ? rawParams.leverage : 5)),
+    collateralUsdc: Math.min(10_000, Math.max(1, Number.isFinite(rawParams.collateralUsdc) ? rawParams.collateralUsdc : 25)),
+    hedgeStakeMusdc: Math.min(5_000, Math.max(0, Number.isFinite(rawParams.hedgeStakeMusdc) ? rawParams.hedgeStakeMusdc : 0)),
+  };
   const spot =
     ctx.oraclePrices?.[params.asset] ??
     (params.asset === "BTC" ? 95000 : params.asset === "ETH" ? 3400 : 150);
-  const activeMarkets = (ctx.pmMarkets ?? []).filter((m) => !m.resolved);
-  const matchedMarket =
-    activeMarkets.find((m) => m.name.toUpperCase().includes(params.asset)) ?? activeMarkets[0];
+  const activeMarkets = (ctx.pmMarkets ?? []).filter((m) => !m.resolved && m.secondsLeft > 0);
+  const matchedMarket = activeMarkets.find((m) => m.name.toUpperCase().includes(params.asset));
 
   if (artifactType === "instrument_verdict") {
     const yesPrice = matchedMarket?.yesPrice ?? 0.48;

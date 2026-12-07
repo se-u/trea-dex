@@ -11,6 +11,7 @@ import {
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { randomU48, type MarketAccount, type PmAmmClient, type SwapDirection } from "@pm-amm/sdk";
 import { getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT } from "../config";
+import { confirmSignature } from "./confirmTx";
 import { checkJupiterAvailability, getJupiterSwapBuild, type JupiterSwapBuild } from "./jupiter";
 import {
   assertTradingAccountSolBalance,
@@ -478,7 +479,7 @@ export async function executePerpWithShield(params: ExecutePerpWithShieldParams)
         throw new Error(parseSolanaTxError(sim.value.err, sim.value.logs ?? []));
       }
       const sig = await connection.sendRawTransaction(combinedTx.serialize());
-      await connection.confirmTransaction(sig, "confirmed");
+      await confirmSignature(connection, sig, "confirmed");
       completed.push(sig);
       const lastIdx = steps.length - 1;
       for (let i = 0; i < steps.length; i++) markDone(i, i === lastIdx ? sig : undefined);

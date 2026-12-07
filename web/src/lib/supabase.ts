@@ -13,21 +13,23 @@ export async function recordOrderHistory(
   walletAddress: string,
   item: OrderHistoryItem & { txSignature?: string }
 ): Promise<void> {
-  if (!supabase || !walletAddress) return;
+  if (!supabase || !walletAddress || !item.txSignature) return;
   try {
-    await supabase.from("order_history").upsert({
-      id: item.id,
-      wallet_address: walletAddress,
-      asset: item.asset,
-      side: item.side,
-      order_type: item.orderType,
-      filled_amount: item.filledAmount,
-      total_amount: item.totalAmount,
-      avg_price: item.avgPrice,
-      limit_price: item.limitPrice,
-      reduce_only: item.reduceOnly,
-      status: item.status,
-      tx_signature: item.txSignature ?? null,
+    await supabase.functions.invoke("record-order", {
+      body: {
+        id: item.id,
+        walletAddress,
+        asset: item.asset,
+        side: item.side,
+        orderType: item.orderType,
+        filledAmount: item.filledAmount,
+        totalAmount: item.totalAmount,
+        avgPrice: item.avgPrice,
+        limitPrice: item.limitPrice,
+        reduceOnly: item.reduceOnly,
+        status: item.status,
+        txSignature: item.txSignature,
+      },
     });
   } catch {
     // Non-blocking indexer write
@@ -103,5 +105,34 @@ export async function fetchGlobalOrderHistory(limit = 200): Promise<GlobalOrderH
     }));
   } catch {
     return [];
+  }
+}
+
+export async function fetchUserFavorites(walletAddress: string): Promise<string[]> {
+  if (!supabase || !walletAddress) return [];
+  try {
+    const { data, error } = await supabase
+      .from("user_favorites")
+      .select("symbols")
+      .eq("wallet_address", walletAddress)
+      .maybeSingle();
+
+    if (error || !data || !Array.isArray(data.symbols)) return [];
+    return data.symbols.map((s: unknown) => String(s));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveUserFavorites(walletAddress: string, symbols: string[]): Promise<void> {
+  if (!supabase || !walletAddress) return;
+  try {
+    await supabase.from("user_favorites").upsert({
+      wallet_address: walletAddress,
+      symbols,
+      updated_at: new Date().toISOString(),
+    });
+  } catch {
+    // Non-blocking favorites sync
   }
 }

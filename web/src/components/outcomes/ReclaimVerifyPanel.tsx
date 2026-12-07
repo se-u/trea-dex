@@ -5,6 +5,7 @@ import {
   PERP_PM_RESOLVER_PROGRAM_ID,
   RECLAIM_ORG_ID,
   SOLANA_RPC_URL,
+  getExplorerTxUrl,
 } from "../../config";
 import {
   buildResolveWithZkTlsTx,
@@ -79,7 +80,6 @@ export function ReclaimVerifyPanel({
   const [proof, setProof] = useState<VerifiedProofState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const clusterParam = "mainnet-beta";
   const sourceUrl = rule.sourceUrl || "https://www.federalreserve.gov/newsevents/pressreleases.htm";
 
   useEffect(() => {
@@ -162,7 +162,7 @@ export function ReclaimVerifyPanel({
         variant: "success",
         title: "Market Resolved via Reclaim zkTLS",
         message: `Submitted resolve_with_zktls to ${PERP_PM_RESOLVER_PROGRAM_ID.slice(0, 8)}...`,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
       await onResolved();
     } catch (err: any) {

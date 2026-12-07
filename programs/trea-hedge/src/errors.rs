@@ -62,4 +62,6 @@ pub enum ResolverError {
     AllocationCooldownActive,
     #[msg("Invalid SPL token account or mint")]
     InvalidTokenAccount,
+    #[msg("Velocity perp_user PDA does not match user")]
+    InvalidPerpUser,
 }

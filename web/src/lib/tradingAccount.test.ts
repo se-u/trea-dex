@@ -5,8 +5,10 @@ import {
   deriveTradingKeypairFromSignature,
   getTradingKeypair,
   getTradingSessionMeta,
+  isSurfpoolRpc,
   lockTradingSession,
 } from "./tradingAccount";
+import { RPC_PRESETS, SURFPOOL_PRESET_IDS } from "../config";
 import {
   isSessionExpired,
   SESSION_IDLE_TIMEOUT_MS,
@@ -69,5 +71,13 @@ describe("tradingAccount v2 session", () => {
         now + SESSION_TTL_MS
       )
     ).toBe(true);
+  });
+
+  it("detects Surfpool RPCs via whitelisted preset IDs in config.ts", () => {
+    for (const preset of RPC_PRESETS) {
+      expect(isSurfpoolRpc(preset.rpcUrl)).toBe(SURFPOOL_PRESET_IDS.has(preset.id));
+    }
+    expect(isSurfpoolRpc("http://localhost:8899")).toBe(true);
+    expect(isSurfpoolRpc("https://api.mainnet-beta.solana.com")).toBe(false);
   });
 });

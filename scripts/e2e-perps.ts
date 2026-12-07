@@ -1,4 +1,4 @@
-import { Connection, Keypair, PublicKey, sendAndConfirmTransaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, sendAndConfirmTransaction, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   buildCloseVelocityPerpTx,
@@ -10,11 +10,13 @@ import {
   fetchVelocityUserPerps,
 } from "../web/src/lib/velocity-perps";
 
-const RPC_URL = process.env.SURFPOOL_RPC_URL || "http://127.0.0.1:8899";
+const RPC_URL = process.env.SOLANA_RPC_URL || "http://127.0.0.1:8899";
 const WS_URL = process.env.SURFPOOL_WS_URL || "ws://127.0.0.1:8900";
 
-async function assertSimOk(conn: Connection, label: string, tx: any) {
-  const sim = await conn.simulateTransaction(tx);
+async function assertSimOk(conn: Connection, label: string, tx: Transaction | VersionedTransaction) {
+  const sim = tx instanceof VersionedTransaction
+    ? await conn.simulateTransaction(tx)
+    : await conn.simulateTransaction(tx);
   if (sim.value.err) {
     const tail = (sim.value.logs || []).slice(-6).join("\n  ");
     throw new Error(`[FAIL] ${label}: ${JSON.stringify(sim.value.err)}\n  ${tail}`);

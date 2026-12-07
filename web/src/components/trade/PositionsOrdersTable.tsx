@@ -6,7 +6,7 @@ import { TokenBadge } from "../ui/Icons";
 import { useAppStore } from "../../store/useAppStore";
 import { type OrderHistoryItem } from "./PerpOrderHistoryCard";
 import { OrderbookTable, TABLE_CONFIGS } from "./OrderbookTable";
-import { SOLANA_RPC_URL } from "../../config";
+import { SOLANA_RPC_URL, getExplorerTxUrl } from "../../config";
 
 export interface UserOutcomeItem {
   market: MarketListItem;
@@ -59,7 +59,7 @@ export function PositionsOrdersTable({
   );
 
   return (
-    <div className="border border-border bg-panel h-full rounded-xl">
+    <div className="border border-border bg-card h-full rounded-xl">
       <Tabs
         variant="underline"
         className="px-3 gap-4.5 pt-3"
@@ -339,7 +339,6 @@ export function PositionsOrdersTable({
           rows={orderHistory.map((h) => {
             const isLong = h.side === "long";
             const txSig = (h as OrderHistoryItem & { txSignature?: string }).txSignature;
-            const cluster = "";
             return {
               time: <span className="text-muted">{h.timestamp}</span>,
               type: <span className="text-white">{h.orderType}</span>,
@@ -361,7 +360,7 @@ export function PositionsOrdersTable({
               ),
               explorer: txSig ? (
                 <a
-                  href={`https://explorer.solana.com/tx/${txSig}${cluster}`}
+                  href={getExplorerTxUrl(txSig)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-gold-ink underline decoration-dashed underline-offset-2 hover:brightness-110"

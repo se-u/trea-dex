@@ -50,7 +50,7 @@ export function Tabs<T extends string = string>({
           variant === "segmented"
             ? `flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all duration-150 active:scale-[0.98] ${
                 active
-                  ? "border-gold/35 bg-gradient-to-r from-gold-bg to-gold-bg-end text-gold-ink shadow-[inset_0_1px_1px_rgba(255,225,185,0.25),inset_0_-1px_2px_rgba(0,0,0,0.8)]"
+                  ? "border-[#9945ff]/55 bg-gradient-to-b from-gold-bg-end to-gold-bg text-gold-ink shadow-[inset_0_1px_1px_rgba(216,180,254,0.32),inset_0_-1px_2px_rgba(0,0,0,0.8)]"
                   : "border-transparent text-muted hover:text-ink"
               }`
             : `cursor-pointer border-b-2 bg-transparent pb-2 text-xs font-semibold transition-colors ${

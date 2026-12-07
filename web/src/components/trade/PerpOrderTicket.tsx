@@ -9,7 +9,7 @@ import {
   type MarginMode,
 } from "./MarginModeModal";
 import { AlertBanner, Modal, ModalBody, ModalHeader, Select, Tabs, TradeInput } from "../ui";
-import { ShieldIcon } from "../ui/Icons";
+import { ShieldIcon, TokenBadge } from "../ui/Icons";
 import { OrderSideToggle } from "./OrderSideToggle";
 
 const PRO_ORDER_TYPES = [
@@ -56,6 +56,7 @@ interface PerpOrderTicketProps {
   liquidationGuardMarkets?: Array<{ key: string; title: string; subtitle?: string }>;
   eventCatalystMarkets?: Array<{ key: string; title: string; subtitle?: string }>;
   onSelectHedgeMarket?: (key: string, side?: "yes" | "no") => void;
+  selectedBookPrice?: { price: number; decimals?: number; nonce: number } | null;
   submitting: boolean;
   onSubmit: (opts?: {
     orderType: "market" | "limit";
@@ -132,6 +133,7 @@ export function PerpOrderTicket({
   liquidationGuardMarkets = [],
   eventCatalystMarkets = [],
   onSelectHedgeMarket,
+  selectedBookPrice = null,
   submitting,
   onSubmit,
 }: PerpOrderTicketProps) {
@@ -163,6 +165,15 @@ export function PerpOrderTicket({
   const [slLoss, setSlLoss] = useState("");
   const [sizeInput, setSizeInput] = useState(String(collateralUsdc));
   const [hedgeStakeInput, setHedgeStakeInput] = useState(String(hedgeAmountMusdc));
+
+  useEffect(() => {
+    if (!selectedBookPrice || !Number.isFinite(selectedBookPrice.price) || selectedBookPrice.price <= 0) {
+      return;
+    }
+    const decimals = selectedBookPrice.decimals ?? 2;
+    setLimitPrice(selectedBookPrice.price.toFixed(decimals));
+    setOrderKind((prev) => (prev === "Market" ? "Limit" : prev));
+  }, [selectedBookPrice]);
 
   const formatSizeForUnit = (usdc: number, unit: "ASSET" | "USDC") => {
     if (unit === "ASSET") {
@@ -253,32 +264,31 @@ export function PerpOrderTicket({
   const usdcBal = agentWallet?.splBalances?.usdc ?? walletBalance?.usdc ?? 0;
   const usdtBal = agentWallet?.splBalances?.usdt ?? walletBalance?.usdt ?? 0;
   const availableUsdc = usdcBal + usdtBal + freeVelocityUsdt;
-  const singleStable = (usdcBal > 0) !== (usdtBal > 0);
   const maxMarginUsd = availableUsdc;
   const exceedsBalance = !equityAsset && collateralUsdc > maxMarginUsd;
   const isProSelected = PRO_ORDER_TYPES.includes(orderKind as (typeof PRO_ORDER_TYPES)[number]);
 
   return (
-    <div className="flex flex-1 flex-col gap-3 rounded-xl border border-border bg-panel p-3.5">
+    <div className="flex flex-1 flex-col gap-3 rounded-xl border border-border bg-card p-3.5">
       <div className="grid grid-cols-3 gap-1.5">
         <button
           type="button"
           onClick={() => setMarginModalOpen(true)}
-          className="cursor-pointer rounded-md bg-card px-2 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:bg-hover"
+          className="cursor-pointer rounded-md border border-border/70 bg-surface/65 px-2 py-1.5 text-[11px] font-semibold text-ink/90 transition-all duration-150 hover:border-border-hover hover:bg-hover/60 active:scale-[0.98]"
         >
           {marginMode}
         </button>
         <button
           type="button"
           onClick={() => setLeverageModalOpen(true)}
-          className="cursor-pointer rounded-md bg-card px-2 py-1.5 font-mono text-[11px] font-semibold text-ink transition-colors hover:bg-hover"
+          className="cursor-pointer rounded-md border border-border/70 bg-surface/65 px-2 py-1.5 font-mono text-[11px] font-semibold text-ink/90 transition-all duration-150 hover:border-border-hover hover:bg-hover/60 active:scale-[0.98]"
         >
           {leverage}x
         </button>
         <button
           type="button"
           onClick={() => setAccountModalOpen(true)}
-          className="truncate cursor-pointer rounded-md bg-card px-2 py-1.5 text-[11px] font-semibold text-ink transition-colors hover:bg-hover"
+          className="truncate cursor-pointer rounded-md border border-border/70 bg-surface/65 px-2 py-1.5 text-[11px] font-semibold text-ink/90 transition-all duration-150 hover:border-border-hover hover:bg-hover/60 active:scale-[0.98]"
           title={`Account Type: ${accountType}`}
         >
           {accountType}
@@ -346,25 +356,22 @@ export function PerpOrderTicket({
 
       {/* AVAILABLE TO TRADE (PURE STABLECOIN COLLATERAL) */}
       <div className="flex flex-col gap-1.5 text-[11px]">
-        <div className="flex justify-between">
-          <span className="text-muted">Available USD Balance</span>
-          <span
-            className="font-mono text-ink"
-            title={`USDT ${usdtBal.toFixed(2)} + USDC ${usdcBal.toFixed(2)} + Velocity margin ${freeVelocityUsdt.toFixed(2)}`}
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0 text-muted">Available USD Balance</span>
+          <div
+            className="flex flex-wrap items-center justify-end gap-1.5 font-mono tabular-nums"
+            title={`USDC ${usdcBal.toFixed(2)} + USDT ${usdtBal.toFixed(2)} + Velocity margin ${freeVelocityUsdt.toFixed(2)}`}
           >
-            ${availableUsdc.toFixed(2)}
-          </span>
-        </div>
-        <div className="flex justify-between font-mono text-[10.5px] text-muted">
-          <span>USDT {usdtBal.toFixed(2)}</span>
-          <span>USDC {usdcBal.toFixed(2)}</span>
-          <span>Margin {freeVelocityUsdt.toFixed(2)}</span>
-        </div>
-        {singleStable && (
-          <div className="text-[10.5px] text-muted">
-            Holding only {usdcBal > 0 ? "USDC" : "USDT"}: the missing stablecoin is auto-converted via Jupiter.
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface/65 px-2.5 py-1 text-xs font-medium text-ink/95">
+              <TokenBadge symbol="usdc" size={14} />
+              <span>{usdcBal.toFixed(2)}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface/65 px-2.5 py-1 text-xs font-medium text-ink/95">
+              <TokenBadge symbol="usdt" size={14} />
+              <span>{usdtBal.toFixed(2)}</span>
+            </span>
           </div>
-        )}
+        </div>
         <div className="flex justify-between">
           <span className="text-muted">Current Position</span>
           <span className="font-mono text-ink">
@@ -532,11 +539,6 @@ export function PerpOrderTicket({
             onChange={onChangeHedgeEnabled}
             label="Wick Liquidation Shield"
           />
-          {(hedgeEnabled || equityAsset) && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-mint/30 bg-mint/10 px-2 py-0.5 text-[10px] font-semibold text-mint">
-              Atomic 1-Tx Execution
-            </span>
-          )}
         </div>
         {(hedgeEnabled || equityAsset) && (
           <div className="flex flex-col gap-2">

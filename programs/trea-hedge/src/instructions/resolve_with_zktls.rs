@@ -1,26 +1,29 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::ed25519_program;
+use anchor_lang::solana_program::hash::hashv;
 use anchor_lang::solana_program::sysvar::instructions::{
     self as sysvar_instructions, load_current_index_checked, load_instruction_at_checked,
 };
 
 use crate::constants::{
-    AUTHORITY_SEED, MARKET_RULE_SEED, PM_AMM_PROGRAM_ID, RULE_KIND_EVENT_ZKTLS,
+    AUTHORITY_SEED, MARKET_RULE_SEED, PM_AMM_PROGRAM_ID, RECLAIM_VERIFIER_SEED,
+    RULE_KIND_EVENT_ZKTLS,
 };
 use crate::errors::ResolverError;
 use crate::pm_amm_cpi::{cpi_resolve_market, PmAmmSide};
-use crate::state::MarketRule;
+use crate::state::{MarketRule, ReclaimVerifier};
 
 const ED25519_HEADER_LEN: usize = 16;
 
 /// Verifies the preceding `Ed25519SigVerify111111111111111111111111111` instruction
-/// inside the same transaction so Solana's native precompile validates the witness signature.
+/// inside the same transaction so Solana's native precompile validates the pinned witness signature.
 pub fn verify_ed25519_ix_data(
     ix_program_id: &Pubkey,
     ix_accounts_empty: bool,
     data: &[u8],
     expected_claim_hash: &[u8; 32],
     expected_signature: &[u8; 64],
+    expected_witness_pubkey: &[u8; 32],
 ) -> Result<()> {
     require_keys_eq!(
         *ix_program_id,
@@ -61,19 +64,45 @@ pub fn verify_ed25519_ix_data(
     let pk_slice = &data[pk_offset..pk_offset + 32];
     let msg_slice = &data[msg_offset..msg_offset + 32];
 
+    require!(
+        expected_witness_pubkey.iter().any(|&b| b != 0),
+        ResolverError::InvalidZkTlsProof
+    );
     require!(sig_slice == expected_signature, ResolverError::InvalidZkTlsProof);
-    require!(pk_slice.iter().any(|&b| b != 0), ResolverError::InvalidZkTlsProof);
+    require!(pk_slice == expected_witness_pubkey, ResolverError::InvalidZkTlsProof);
     require!(msg_slice == expected_claim_hash, ResolverError::InvalidZkTlsProof);
 
     Ok(())
 }
 
-/// Validates Reclaim zkTLS proof structure, condition binding, and preceding Ed25519 sysvar ix.
+fn payload_matches_outcome(proof_payload: &[u8], condition_matched: bool) -> bool {
+    let expected = if condition_matched {
+        br#""conditionMatched":true"# as &[u8]
+    } else {
+        br#""conditionMatched":false"# as &[u8]
+    };
+    let opposite = if condition_matched {
+        br#""conditionMatched":false"# as &[u8]
+    } else {
+        br#""conditionMatched":true"# as &[u8]
+    };
+    let has_expected = proof_payload
+        .windows(expected.len())
+        .any(|w| w == expected);
+    let has_opposite = proof_payload
+        .windows(opposite.len())
+        .any(|w| w == opposite);
+    has_expected && !has_opposite
+}
+
+/// Validates Reclaim zkTLS proof structure, outcome-bound condition hash, and pinned witness Ed25519 sysvar ix.
 pub fn verify_reclaim_zktls_proof(
     expected_condition_hash: &[u8; 32],
     claim_info_hash: &[u8; 32],
     proof_signature: &[u8; 64],
     proof_payload: &[u8],
+    expected_witness_pubkey: &[u8; 32],
+    condition_matched: bool,
     instructions_sysvar: Option<&AccountInfo>,
 ) -> Result<()> {
     require!(!proof_payload.is_empty(), ResolverError::InvalidZkTlsProof);
@@ -82,7 +111,16 @@ pub fn verify_reclaim_zktls_proof(
         ResolverError::InvalidZkTlsProof
     );
     require!(
-        claim_info_hash == expected_condition_hash,
+        expected_witness_pubkey.iter().any(|&b| b != 0),
+        ResolverError::InvalidZkTlsProof
+    );
+
+    let outcome_bound_hash = hashv(&[expected_condition_hash, &[condition_matched as u8]]).to_bytes();
+    let is_outcome_bound = *claim_info_hash == outcome_bound_hash;
+    let is_payload_bound =
+        claim_info_hash == expected_condition_hash && payload_matches_outcome(proof_payload, condition_matched);
+    require!(
+        is_outcome_bound || is_payload_bound,
         ResolverError::InvalidZkTlsProof
     );
 
@@ -100,9 +138,33 @@ pub fn verify_reclaim_zktls_proof(
             &prev_ix.data,
             claim_info_hash,
             proof_signature,
+            expected_witness_pubkey,
         )?;
     }
 
+    Ok(())
+}
+
+pub fn configure_reclaim_verifier(
+    ctx: Context<ConfigureReclaimVerifier>,
+    witness_pubkey: [u8; 32],
+) -> Result<()> {
+    require!(
+        witness_pubkey.iter().any(|&b| b != 0),
+        ResolverError::InvalidZkTlsProof
+    );
+    let verifier = &mut ctx.accounts.reclaim_verifier;
+    if verifier.authority != Pubkey::default() {
+        require_keys_eq!(
+            verifier.authority,
+            ctx.accounts.authority.key(),
+            ResolverError::UnauthorizedVaultSigner
+        );
+    } else {
+        verifier.authority = ctx.accounts.authority.key();
+        verifier.bump = ctx.bumps.reclaim_verifier;
+    }
+    verifier.witness_pubkey = witness_pubkey;
     Ok(())
 }
 
@@ -131,6 +193,8 @@ pub fn resolve_with_zktls(
         &claim_info_hash,
         &proof_signature,
         &proof_payload,
+        &ctx.accounts.reclaim_verifier.witness_pubkey,
+        condition_matched,
         Some(&ctx.accounts.instructions_sysvar.to_account_info()),
     )?;
 
@@ -189,8 +253,11 @@ pub struct ResolveWithZkTls<'info> {
     #[account(mut)]
     pub market: UncheckedAccount<'info>,
 
-    /// CHECK: Reclaim Protocol epoch/witness state account hook for zkTLS attestation.
-    pub reclaim_verifier: UncheckedAccount<'info>,
+    #[account(
+        seeds = [RECLAIM_VERIFIER_SEED],
+        bump = reclaim_verifier.bump,
+    )]
+    pub reclaim_verifier: Account<'info, ReclaimVerifier>,
 
     /// CHECK: Exact `pm_amm` program ID constraint.
     #[account(address = PM_AMM_PROGRAM_ID)]
@@ -199,6 +266,23 @@ pub struct ResolveWithZkTls<'info> {
     /// CHECK: Solana Instructions sysvar for Ed25519 precompile verification.
     #[account(address = sysvar_instructions::ID)]
     pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct ConfigureReclaimVerifier<'info> {
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    #[account(
+        init_if_needed,
+        payer = authority,
+        space = ReclaimVerifier::LEN,
+        seeds = [RECLAIM_VERIFIER_SEED],
+        bump,
+    )]
+    pub reclaim_verifier: Account<'info, ReclaimVerifier>,
+
+    pub system_program: Program<'info, System>,
 }
 
 #[cfg(test)]
@@ -230,27 +314,45 @@ mod tests {
         let cond_hash = [7u8; 32];
         let sig = [1u8; 64];
         let pk = [2u8; 32];
-        let payload = b"{\"provider\":\"reclaim-zk-fetch\",\"claimData\":{}}";
-        verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &sig, payload, None).unwrap();
+        let wrong_pk = [3u8; 32];
+        let payload_true = br#"{"provider":"reclaim-zk-fetch","conditionMatched":true}"#;
+        let bound_false = hashv(&[&cond_hash, &[0u8]]).to_bytes();
+
+        verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &sig, payload_true, &pk, true, None)
+            .unwrap();
+        verify_reclaim_zktls_proof(&cond_hash, &bound_false, &sig, b"{}", &pk, false, None).unwrap();
 
         let ix_data = build_mock_ed25519_ix_data(&pk, &cond_hash, &sig);
-        verify_ed25519_ix_data(&ed25519_program::ID, true, &ix_data, &cond_hash, &sig).unwrap();
+        verify_ed25519_ix_data(&ed25519_program::ID, true, &ix_data, &cond_hash, &sig, &pk)
+            .unwrap();
+
+        let err_untrusted_pk =
+            verify_ed25519_ix_data(&ed25519_program::ID, true, &ix_data, &cond_hash, &sig, &wrong_pk)
+                .unwrap_err();
+        assert!(err_untrusted_pk.to_string().contains("InvalidZkTlsProof"));
 
         let err_wrong_prog =
-            verify_ed25519_ix_data(&Pubkey::default(), true, &ix_data, &cond_hash, &sig)
+            verify_ed25519_ix_data(&Pubkey::default(), true, &ix_data, &cond_hash, &sig, &pk)
                 .unwrap_err();
         assert!(err_wrong_prog.to_string().contains("InvalidZkTlsProof"));
 
+        let err_flipped_outcome =
+            verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &sig, payload_true, &pk, false, None)
+                .unwrap_err();
+        assert!(err_flipped_outcome.to_string().contains("InvalidZkTlsProof"));
+
         let err_mismatch =
-            verify_reclaim_zktls_proof(&cond_hash, &[9u8; 32], &sig, payload, None).unwrap_err();
+            verify_reclaim_zktls_proof(&cond_hash, &[9u8; 32], &sig, payload_true, &pk, true, None)
+                .unwrap_err();
         assert!(err_mismatch.to_string().contains("InvalidZkTlsProof"));
 
         let err_empty =
-            verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &sig, b"", None).unwrap_err();
+            verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &sig, b"", &pk, true, None)
+                .unwrap_err();
         assert!(err_empty.to_string().contains("InvalidZkTlsProof"));
 
         let err_zero_sig =
-            verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &[0u8; 64], payload, None)
+            verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &[0u8; 64], payload_true, &pk, true, None)
                 .unwrap_err();
         assert!(err_zero_sig.to_string().contains("InvalidZkTlsProof"));
     }

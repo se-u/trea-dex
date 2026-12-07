@@ -23,7 +23,8 @@ import {
 } from "../../lib/tradingAccount";
 import { buildDepositVaultTx } from "../../lib/trea-core";
 import { parseSolanaTxError } from "../../lib/solanaErrors";
-import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL } from "../../config";
+import { confirmSignature } from "../../lib/confirmTx";
+import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL, getExplorerAddressUrl, getExplorerTxUrl } from "../../config";
 import { useAppStore } from "../../store/useAppStore";
 import { useToastStore } from "../../store/useToastStore";
 import { AppRoute, NAV_ITEMS, ROUTES } from "../../router";
@@ -75,7 +76,6 @@ export function Navbar({
     setDepositBusy(true);
     setDepositStatus(null);
     const surfpool = isSurfpoolRpc(SOLANA_RPC_URL);
-    const clusterParam = "mainnet-beta";
     try {
       const kp = getTradingKeypair(ownerAddress);
       if (!kp) {
@@ -100,7 +100,7 @@ export function Navbar({
         tx.add(createAssociatedTokenAccountIdempotentInstruction(publicKey, toAta, kp.publicKey, mint));
         tx.add(createTransferInstruction(fromAta, toAta, publicKey, rawAmt));
         sig = await sendTransaction(tx, connection);
-        await connection.confirmTransaction(sig, "confirmed");
+        await confirmSignature(connection, sig, "confirmed");
       } else {
         const tradingBal = await connection.getBalance(kp.publicKey, "confirmed");
         const requiredLamports = Math.round(amount * LAMPORTS_PER_SOL) + 5_000_000;
@@ -115,7 +115,7 @@ export function Navbar({
         tx.recentBlockhash = latest.blockhash;
         tx.sign(kp);
         sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-        await connection.confirmTransaction({ signature: sig, ...latest }, "confirmed");
+        await confirmSignature(connection, sig, "confirmed");
       }
 
       const updated = await buildOnChainTradingAccount(connection, ownerAddress);
@@ -128,7 +128,9 @@ export function Navbar({
         variant: "success",
         title: surfpool ? "Surfpool Funded" : "Deposit Confirmed",
         message: msg,
-        explorerUrl: surfpool ? undefined : `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: sig.startsWith("surfpool-")
+          ? getExplorerAddressUrl(kp.publicKey.toBase58())
+          : getExplorerTxUrl(sig),
       });
     } catch (err) {
       const msg = parseSolanaTxError(err);
@@ -143,7 +145,6 @@ export function Navbar({
   const handleAirdropSol = async () => {
     setAirdropping(true);
     setDepositStatus(null);
-    const clusterParam = "mainnet-beta";
     try {
       const kp = getTradingKeypair(ownerAddress);
       if (!kp) {
@@ -159,7 +160,7 @@ export function Navbar({
         variant: "success",
         title: "Airdrop Confirmed",
         message: msg,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Airdrop failed.";
@@ -202,13 +203,13 @@ export function Navbar({
       </nav>
 
       <div className="flex items-center gap-2 ml-auto">
-        <NavbarNotifications
+        {/*<NavbarNotifications
           notifications={notifications}
           unreadCount={unreadCount}
           onMarkAllNotificationsRead={onMarkAllNotificationsRead}
           toastNotification={toastNotification}
           onDismissToast={onDismissToast}
-        />
+        />*/}
 
         <ActionButton
           variant="warmGold"

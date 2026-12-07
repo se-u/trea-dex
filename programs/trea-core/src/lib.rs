@@ -6,7 +6,7 @@ pub mod state;
 
 use instructions::*;
 
-declare_id!("AbnSM5AnHMmLEymv2KbEYWK8VVSZUouDnSVVpKhnLUWe");
+declare_id!("E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE");
 
 #[program]
 pub mod trea_core {

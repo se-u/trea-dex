@@ -12,7 +12,7 @@ import { RpcStatusBar } from "./components/RpcStatusBar";
 import { ResizeHandle } from "./components/ui/ResizeHandle";
 import { Group, Panel, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import type { Wallet } from "@anchor-lang/core";
-import { SOLANA_RPC_URL, PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID } from "./config";
+import { SOLANA_RPC_URL, PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID, getExplorerTxUrl } from "./config";
 import { usePollarAuth } from "./components/layout/PollarAuthBridge";
 import { LeftSidebar } from "./components/layout/LeftSidebar";
 import { LeftSidebarSkeleton } from "./components/layout/LeftSidebar.skeleton";
@@ -34,6 +34,7 @@ import {
 } from "./lib/velocity-perps";
 import { decodeMarketName, fetchAllPmAmmMarkets, marketState, quoteSwap } from "./lib/predictive";
 import { recordOrderHistory } from "./lib/supabase";
+import { confirmSignature } from "./lib/confirmTx";
 
 import {
   AgentItem,
@@ -395,7 +396,7 @@ export function App() {
           })
         );
         txSignature = await sendTransaction(tx, connection);
-        await connection.confirmTransaction(txSignature, "confirmed");
+        await confirmSignature(connection, txSignature, "confirmed");
       } else if (pollarAuth.isAuthenticated && pollarAuth.sendPayment) {
         const outcome = await pollarAuth.sendPayment({
           chain: "SOLANA",
@@ -436,7 +437,7 @@ export function App() {
         }
         tx.add(createTransferInstruction(sourceAta, treasuryAta, publicKey, atomicAmount));
         txSignature = await sendTransaction(tx, connection);
-        await connection.confirmTransaction(txSignature, "confirmed");
+        await confirmSignature(connection, txSignature, "confirmed");
       } else if (pollarAuth.isAuthenticated && pollarAuth.sendPayment) {
         const outcome = await pollarAuth.sendPayment({
           chain: "SOLANA",
@@ -468,300 +469,16 @@ export function App() {
     return { purchase: verifyData.purchase, credits: verifyData.credits };
   };
 
-  const handleApprovePendingAction = async (messageId: string, action: PendingTradeAction) => {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId
-          ? {
-            ...m,
-            pendingActions: m.pendingActions?.map((a) =>
-              a.id === action.id ? { ...a, status: "executing" } : a
-            ),
-          }
-          : m
-      )
-    );
-    try {
-      if (action.tool === "buy_ai_credits") {
-        const creditQty = Number(action.args?.credits || 50);
-        const source: "agent_wallet" | "main_wallet" =
-          action.args?.paymentSource === "main_wallet" ? "main_wallet" : "agent_wallet";
-        const rawAsset = action.args?.paymentAsset;
-        const paymentAsset: "SOL" | "USDC" | "dUSDC" =
-          rawAsset === "USDC" || rawAsset === "dUSDC" ? rawAsset : "SOL";
-        const { purchase, credits } = await handlePurchaseCredits(creditQty, source, paymentAsset);
-        const paidLabel =
-          (purchase.paymentAsset || paymentAsset) === "SOL"
-            ? `${purchase.amountSol} SOL`
-            : `${purchase.amountToken ?? Number((creditQty * 0.02).toFixed(2))} ${purchase.paymentAsset || paymentAsset}`;
-        const execReplyMsg: ChatMessage = {
-          id: `exec-res-${Date.now()}`,
-          sender: "treasol",
-          text: `Top-up **+${purchase.credits} AI Credits** (${paidLabel}) succeeded.\n- Current AI Credits balance: **${credits.credits} cr**\n- Tx: \`${purchase.txSignature}\`\n- Explorer: ${purchase.explorerUrl}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        };
-        setMessages((prev) => [
-          ...prev.map((m) =>
-            m.id === messageId
-              ? {
-                ...m,
-                pendingActions: m.pendingActions?.map((a) =>
-                  a.id === action.id
-                    ? { ...a, status: "executed" as const, explorerUrl: purchase.explorerUrl }
-                    : a
-                ),
-              }
-              : m
-          ),
-          execReplyMsg,
-        ]);
-        return;
-      }
-
-      if (
-        action.tool === "execute_perp_order" ||
-        action.tool === "execute_cross_market_hedge" ||
-        action.tool === "execute_pm_amm_swap"
-      ) {
-        const tradingKp = getTradingKeypair(walletAddress);
-        if (!tradingKp) {
-          useAppStore.getState().setEstablishModalOpen(true);
-          throw new Error("Trading session locked. Sign once in 'Establish Connection' and retry.");
-        }
-        touchTradingSession(walletAddress);
-        const clusterParam = "mainnet-beta";
-        const tradingWallet: Wallet = {
-          publicKey: tradingKp.publicKey,
-          payer: tradingKp,
-          signTransaction: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(tx: T) => {
-            if ("version" in tx && typeof tx.sign === "function") tx.sign([tradingKp]);
-            else if (typeof tx.partialSign === "function") tx.partialSign(tradingKp);
-            return tx;
-          },
-          signAllTransactions: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(txs: T[]) => {
-            for (const tx of txs) {
-              if ("version" in tx && typeof tx.sign === "function") tx.sign([tradingKp]);
-              else if (typeof tx.partialSign === "function") tx.partialSign(tradingKp);
-            }
-            return txs;
-          },
-        };
-        const [{ AnchorProvider }, { PmAmmClient }, { executePmAmmSwapWithKeypair }, { buildRegisterHedgePolicyTx }] =
-          await Promise.all([
-            import("@anchor-lang/core"),
-            import("@pm-amm/sdk"),
-            import("./lib/pmAmmExec"),
-            import("./lib/trea-hedge"),
-          ]);
-        const pmClient = PmAmmClient.fromProvider(
-          new AnchorProvider(connection, tradingWallet, { commitment: "confirmed" }),
-          new PublicKey(PM_AMM_PROGRAM_ID),
-          new PublicKey(PM_AMM_COLLATERAL_MINT)
-        );
-
-        let finalSig = "";
-        let policyRegistered = false;
-
-        if (action.tool === "execute_pm_amm_swap") {
-          const marketPk = new PublicKey(String(action.args.pmMarketPubkey));
-          const outcome = action.args.outcome === "no" ? "no" : "yes";
-          const amountMusdc = Math.max(1, Number(action.args.amountMusdc || 10));
-          const rawIn = Math.round(amountMusdc * 1_000_000);
-          const allMkts = await fetchAllPmAmmMarkets(pmClient);
-          const found = allMkts.find((m) => m.publicKey.equals(marketPk));
-          if (!found) throw new Error("pm-AMM market not found on-chain.");
-          const dir = outcome === "yes" ? "usdcToYes" : "usdcToNo";
-          const q = quoteSwap(found.account, dir, rawIn);
-          finalSig = await executePmAmmSwapWithKeypair({
-            connection,
-            signer: tradingKp,
-            market: marketPk,
-            marketAccount: found.account,
-            direction: dir,
-            amountInRaw: rawIn,
-            minOutputRaw: Math.floor(q.out * 0.95),
-          });
-        } else {
-          const asset = (String(action.args.asset || "SOL").toUpperCase() as SupportedPerpAsset);
-          const side = action.args.side === "short" ? "short" : "long";
-          const notionalUsd = Number(action.args.notionalUsd || 100);
-          const entryPriceUsd =
-            Number(action.args.entryPriceUsd) ||
-            (await fetchVelocityOraclePrice(connection, asset).catch(() => null)) ||
-            150;
-          const hedgeAmountMusdc = Number(action.args.hedgeAmountMusdc || 0);
-          const pmMarketPubkey = action.args.pmMarketPubkey ? String(action.args.pmMarketPubkey) : "";
-
-          if (action.tool === "execute_cross_market_hedge" && hedgeAmountMusdc > 0 && pmMarketPubkey) {
-            const musdcAta = getAssociatedTokenAddressSync(
-              new PublicKey(PM_AMM_COLLATERAL_MINT),
-              tradingKp.publicKey
-            );
-            const [solLamports, musdcBalRes] = await Promise.all([
-              connection.getBalance(tradingKp.publicKey, "confirmed"),
-              connection.getTokenAccountBalance(musdcAta, "confirmed").catch(() => null),
-            ]);
-            if (solLamports < 30_000_000) {
-              throw new Error(`Insufficient SOL in Trading Account (${(solLamports / 1e9).toFixed(4)} SOL).`);
-            }
-            const availMusdc = Number(musdcBalRes?.value?.uiAmount ?? 0);
-            if (availMusdc < hedgeAmountMusdc) {
-              throw new Error(`Insufficient USDC (${availMusdc.toFixed(2)} available, ${hedgeAmountMusdc} required).`);
-            }
-          }
-
-          const built = await buildOpenDriftPerpTx({
-            connection,
-            walletPubkey: tradingKp.publicKey,
-            asset,
-            side,
-            notionalUsd,
-            entryPriceUsd,
-            collateralUsdc: Number(action.args.collateralUsdc || 0),
-            orderType: action.args.orderType === "limit" ? "limit" : "market",
-            limitPriceUsd: action.args.limitPriceUsd ? Number(action.args.limitPriceUsd) : undefined,
-          });
-          if ("version" in built.tx && typeof (built.tx as any).sign === "function") {
-            (built.tx as any).sign([tradingKp]);
-          } else {
-            (built.tx as any).partialSign(tradingKp);
-          }
-          finalSig = await connection.sendRawTransaction(built.tx.serialize());
-          await connection.confirmTransaction(finalSig, "confirmed");
-
-          await recordOrderHistory(tradingKp.publicKey.toBase58(), {
-            id: `tx-${finalSig.slice(0, 20)}`,
-            asset,
-            side,
-            orderType: action.args.orderType === "limit" ? "Limit" : "Market",
-            filledAmount: Number(built.baseAssetAmount) / 1e9,
-            totalAmount: Number(built.baseAssetAmount) / 1e9,
-            avgPrice: entryPriceUsd,
-            limitPrice: null,
-            reduceOnly: false,
-            status: "Filled",
-            txSignature: finalSig,
-            timestamp: new Date().toLocaleTimeString(),
-          });
-
-          if (action.tool === "execute_cross_market_hedge" && hedgeAmountMusdc > 0 && pmMarketPubkey) {
-            const marketPk = new PublicKey(pmMarketPubkey);
-            const allMkts = await fetchAllPmAmmMarkets(pmClient);
-            const found = allMkts.find((m) => m.publicKey.equals(marketPk));
-            if (found) {
-              const outcome = action.args.recommendedOutcome === "yes" ? "yes" : "no";
-              const dir = outcome === "yes" ? "usdcToYes" : "usdcToNo";
-              const rawIn = Math.round(hedgeAmountMusdc * 1_000_000);
-              const q = quoteSwap(found.account, dir, rawIn);
-              finalSig = await executePmAmmSwapWithKeypair({
-                connection,
-                signer: tradingKp,
-                market: marketPk,
-                marketAccount: found.account,
-                direction: dir,
-                amountInRaw: rawIn,
-                minOutputRaw: Math.floor(q.out * 0.95),
-              });
-
-              const policyBuilt = await buildRegisterHedgePolicyTx({
-                connection,
-                user: tradingKp.publicKey,
-                pmMarket: marketPk,
-                perpMarketIndex: built.marketIndex,
-                isLong: side === "long",
-                hedgeIsYes: outcome === "yes",
-                entryPriceUsd,
-                liquidationPriceUsd: Number(action.args.estimatedLiquidationPriceUsd || entryPriceUsd * 0.85),
-                hedgeStakeRaw: BigInt(rawIn),
-              }).catch(() => null);
-              if (policyBuilt) {
-                policyBuilt.tx.sign(tradingKp);
-                const policySig = await connection.sendRawTransaction(policyBuilt.tx.serialize());
-                await connection.confirmTransaction(policySig, "confirmed");
-                policyRegistered = true;
-              }
-            }
-          }
-        }
-
-        const explorerUrl = `https://explorer.solana.com/tx/${finalSig}?cluster=${clusterParam}`;
-        const execReplyMsg: ChatMessage = {
-          id: `exec-res-${Date.now()}`,
-          sender: "treasol",
-          text: `Executed **${action.summary}** on-chain${policyRegistered ? " (with `HedgePolicy` PDA)" : ""}.\n- Tx: \`${finalSig}\`\n- Explorer: ${explorerUrl}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        };
-        setMessages((prev) => [
-          ...prev.map((m) =>
-            m.id === messageId
-              ? {
-                  ...m,
-                  pendingActions: m.pendingActions?.map((a) =>
-                    a.id === action.id ? { ...a, status: "executed" as const, explorerUrl } : a
-                  ),
-                }
-              : m
-          ),
-          execReplyMsg,
-        ]);
-        if (walletAddress) refreshAgentWallet(walletAddress);
-        return;
-      }
-
-      const data = await callMcpTool(action.tool, action.args);
-      if (!data.success) {
-        throw new Error(data.error || "Order execution failed");
-      }
-      const replyText =
-        typeof data.reply === "string" && data.reply.trim()
-          ? data.reply
-          : `Eksekusi **${action.summary}** selesai (${data.result?.mode || "live"}).${data.result?.txSignature ? `\n- Tx: \`${data.result.txSignature}\`` : ""}${data.result?.explorerUrl ? `\n- Explorer: ${data.result.explorerUrl}` : ""}`;
-      const execReplyMsg: ChatMessage = {
-        id: `exec-res-${Date.now()}`,
+  const handleApprovePendingAction = async (_messageId: string, _action: PendingTradeAction) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `exec-disabled-${Date.now()}`,
         sender: "treasol",
-        text: replyText,
+        text: "Order execution from AI chat is not available yet. Please place orders directly on the Trade terminal.",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        toolCalls: [data],
-        provenance: data.result?.provenance,
-      };
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === messageId
-            ? {
-              ...m,
-              pendingActions: m.pendingActions?.map((a) =>
-                a.id === action.id
-                  ? { ...a, status: "executed" as const, explorerUrl: data.result?.explorerUrl }
-                  : a
-              ),
-            }
-            : m
-        ),
-        execReplyMsg,
-      ]);
-      if (walletAddress) refreshAgentWallet(walletAddress);
-    } catch (err: any) {
-      const errMsg = err?.message || "Order execution failed";
-      const errReplyMsg: ChatMessage = {
-        id: `exec-err-${Date.now()}`,
-        sender: "treasol",
-        text: `Eksekusi **${action.summary}** gagal: ${errMsg}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === messageId
-            ? {
-              ...m,
-              pendingActions: m.pendingActions?.map((a) =>
-                a.id === action.id ? { ...a, status: "failed" as const, error: errMsg } : a
-              ),
-            }
-            : m
-        ),
-        errReplyMsg,
-      ]);
-    }
+      },
+    ]);
   };
 
   const handleCancelPendingAction = (messageId: string, actionId: string) => {
@@ -1119,7 +836,7 @@ export function App() {
             />
             )}
           </Panel>
-          <ResizeHandle orientation="horizontal" className="bg-panel" />
+          <ResizeHandle orientation="horizontal" />
           <Panel id="main-content" defaultSize="74%" minSize="55%" className="flex flex-col min-w-0 min-h-0">
             <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
               <Navbar
@@ -1161,28 +878,8 @@ export function App() {
             </div>
           </Panel>
         </Group>
-
-        {sidebarCollapsed && (
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarCollapsed(false);
-              leftSidebarPanelRef.current?.expand();
-            }}
-            title="Open AI Chat"
-            aria-label="Open AI Chat"
-            className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border border-mint/40 bg-surface/90 px-3.5 py-2 text-xs font-semibold text-mint shadow-lg backdrop-blur-md transition-colors hover:border-mint hover:bg-hover cursor-pointer"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-            <span>AI Chat</span>
-          </button>
-        )}
       </div>
-
         <RpcStatusBar />
-
       <ToastViewport />
     </div>
   );

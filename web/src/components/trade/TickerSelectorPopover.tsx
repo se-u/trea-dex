@@ -1,4 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { fetchUserFavorites, saveUserFavorites } from "../../lib/supabase";
 import { SearchIcon, TokenBadge } from "../ui/Icons";
 
 export interface TickerOption {
@@ -19,11 +22,9 @@ const DEFAULT_TICKERS: TickerOption[] = [
 const PRIMARY_TABS = ["Favorites", "All", "Futures", "Prediction"] as const;
 type PrimaryTab = (typeof PRIMARY_TABS)[number];
 
-const CATEGORIES = ["All markets", "Top", "Crypto", "Outcomes"] as const;
-type CategoryFilter = (typeof CATEGORIES)[number];
-
 interface TickerSelectorPopoverProps {
   open: boolean;
+  anchorRef?: React.RefObject<HTMLElement | null>;
   currentSymbol: string;
   outcomeOptions?: TickerOption[];
   onClose: () => void;
@@ -32,31 +33,68 @@ interface TickerSelectorPopoverProps {
 
 export function TickerSelectorPopover({
   open,
+  anchorRef,
   currentSymbol,
   outcomeOptions = [],
   onClose,
   onSelect,
 }: TickerSelectorPopoverProps) {
+  const { publicKey } = useWallet();
+  const mainWallet = publicKey?.toBase58() ?? "";
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<PrimaryTab>("All");
-  const [activeCat, setActiveCat] = useState<CategoryFilter>("All markets");
-  const [favorites, setFavorites] = useState<string[]>(["SOL"]);
+  const [favorites, setFavorites] = useState<string[]>([]);
   const [sortAsc, setSortAsc] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 96, left: 16 });
+
+  useEffect(() => {
+    let active = true;
+    if (!mainWallet) {
+      setFavorites([]);
+      return;
+    }
+    fetchUserFavorites(mainWallet).then((rows) => {
+      if (active) setFavorites(rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [mainWallet]);
 
   useEffect(() => {
     if (!open) return;
+    const updatePos = () => {
+      const rect = anchorRef?.current?.getBoundingClientRect();
+      if (rect) {
+        setPos({
+          top: rect.bottom + 4,
+          left: Math.max(8, Math.min(rect.left, window.innerWidth - 340)),
+        });
+      }
+    };
+    updatePos();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    window.addEventListener("resize", updatePos);
+    window.addEventListener("scroll", updatePos, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", updatePos);
+      window.removeEventListener("scroll", updatePos, true);
+    };
+  }, [open, anchorRef, onClose]);
 
   const toggleFav = (e: React.MouseEvent, symbol: string) => {
     e.stopPropagation();
-    setFavorites((prev) =>
-      prev.includes(symbol) ? prev.filter((s) => s !== symbol) : [...prev, symbol]
-    );
+    setFavorites((prev) => {
+      const next = prev.includes(symbol) ? prev.filter((s) => s !== symbol) : [...prev, symbol];
+      if (mainWallet) {
+        void saveUserFavorites(mainWallet, next);
+      }
+      return next;
+    });
   };
 
   const filtered = useMemo(() => {
@@ -66,9 +104,6 @@ export function TickerSelectorPopover({
       if (activeTab === "Favorites" && !favorites.includes(item.symbol)) return false;
       if (activeTab === "Futures" && item.category !== "Crypto") return false;
       if (activeTab === "Prediction" && item.category !== "Outcomes") return false;
-      if (activeCat === "Crypto" && item.category !== "Crypto") return false;
-      if (activeCat === "Outcomes" && item.category !== "Outcomes") return false;
-      if (activeCat === "Top" && item.category !== "Crypto") return false;
       if (!q) return true;
       return (
         item.symbol.toLowerCase().includes(q) ||
@@ -80,14 +115,17 @@ export function TickerSelectorPopover({
       return [...list].sort((a, b) => a.symbol.localeCompare(b.symbol));
     }
     return list;
-  }, [query, activeTab, activeCat, favorites, sortAsc, outcomeOptions]);
+  }, [query, activeTab, favorites, sortAsc, outcomeOptions]);
 
   if (!open) return null;
 
-  return (
+  const content = (
     <>
-      <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden="true" />
-      <div className="absolute left-0 top-full z-50 mt-1 w-[min(720px,92vw)] rounded-b-2xl border border-border bg-panel text-xs text-ink shadow-2xl select-none">
+      <div className="fixed inset-0 z-[9998]" onClick={onClose} aria-hidden="true" />
+      <div
+        style={{ top: pos.top, left: pos.left }}
+        className="fixed z-[9999] w-[min(720px,92vw)] rounded-b-2xl rounded-tr-2xl border border-border bg-panel text-xs text-ink shadow-2xl select-none"
+      >
         {/* Search Input */}
         <div className="p-3 pb-2">
           <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-2 text-muted">
@@ -133,26 +171,8 @@ export function TickerSelectorPopover({
           </button>
         </div>
 
-        {/* Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2.5">
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setActiveCat(cat)}
-              className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                activeCat === cat
-                  ? "bg-hover text-ink"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-
         {/* Table Header */}
-        <div className="grid grid-cols-12 px-3 py-1.5 text-[11px] text-muted">
+        <div className="grid grid-cols-12 px-3 pt-2.5 pb-1.5 text-[11px] text-muted">
           <div className="col-span-6">Symbols</div>
           <div className="col-span-3 text-right">Category</div>
           <div className="col-span-3 text-right">Venue</div>
@@ -224,4 +244,6 @@ export function TickerSelectorPopover({
       </div>
     </>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : content;
 }

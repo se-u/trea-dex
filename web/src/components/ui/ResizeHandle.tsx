@@ -14,7 +14,7 @@ export function ResizeHandle({
   return (
     <Separator
       data-ui="resize-handle"
-      className={`group relative flex shrink-0 items-center justify-center bg-border transition-colors hover:bg-mint/60 focus:outline-none data-[resize-handle-active]:bg-mint ${
+      className={`group relative flex shrink-0 items-center justify-center bg-transparent transition-colors hover:bg-mint/60 focus:outline-none data-[resize-handle-active]:bg-mint ${
         isHorizontal ? "w-[3px] cursor-col-resize" : "h-[3px] cursor-row-resize"
       } ${className}`.trim()}
     >

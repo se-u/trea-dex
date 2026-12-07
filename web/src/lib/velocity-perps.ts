@@ -72,6 +72,10 @@ export interface ActivePerpItem {
   sizeUnits: number;
   orderId?: number;
   entryNotionalUsd?: number;
+  limitPriceUsd?: number;
+  triggerPriceUsd?: number;
+  orderType?: "market" | "limit" | "trigger_market" | "trigger_limit" | "oracle";
+  reduceOnly?: boolean;
 }
 
 export function computeDriftHedgeQuote(params: {
@@ -250,9 +254,20 @@ export function decodeVelocityUserPerps(data: Buffer, subAccountId = 0): ActiveP
     if (status === 1 && marketType === 1) {
       const baseAssetAmount = data.readBigUInt64LE(base + 16);
       if (baseAssetAmount === 0n) continue;
+      const priceRaw = data.readBigUInt64LE(base + 8);
+      const triggerPriceRaw = data.readBigUInt64LE(base + 40);
       const orderId = data.readUInt32LE(base + 80);
       const marketIndex = data.readUInt16LE(base + 84);
+      const orderTypeByte = data[base + 87];
       const direction = data[base + 91];
+      const reduceOnly = data[base + 93] === 1;
+      const orderTypeMap: Record<number, ActivePerpItem["orderType"]> = {
+        0: "market",
+        1: "limit",
+        2: "trigger_market",
+        3: "trigger_limit",
+        4: "oracle",
+      };
       items.push({
         kind: "order",
         asset: marketIndexToAsset(marketIndex),
@@ -263,6 +278,10 @@ export function decodeVelocityUserPerps(data: Buffer, subAccountId = 0): ActiveP
         baseAssetAmount,
         sizeUnits: Number(baseAssetAmount) / 1e9,
         orderId,
+        limitPriceUsd: priceRaw > 0n ? Number(priceRaw) / 1e6 : undefined,
+        triggerPriceUsd: triggerPriceRaw > 0n ? Number(triggerPriceRaw) / 1e6 : undefined,
+        orderType: orderTypeMap[orderTypeByte],
+        reduceOnly,
       });
     }
   }

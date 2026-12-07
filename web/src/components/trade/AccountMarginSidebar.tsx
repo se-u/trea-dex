@@ -9,7 +9,7 @@ import {
 import { ActionButton, Button } from "../ui";
 import { useAppStore } from "../../store/useAppStore";
 import { useToastStore } from "../../store/useToastStore";
-import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL } from "../../config";
+import { SPL_MINTS, getVelocityUsdtMint, PM_AMM_COLLATERAL_MINT, SOLANA_RPC_URL, getExplorerAddressUrl, getExplorerTxUrl } from "../../config";
 import {
   airdropSol,
   buildOnChainTradingAccount,
@@ -20,6 +20,7 @@ import {
 } from "../../lib/tradingAccount";
 import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 import { parseSolanaTxError } from "../../lib/solanaErrors";
+import { confirmSignature } from "../../lib/confirmTx";
 import {
   buildDepositVaultTx,
   buildWithdrawVaultTx,
@@ -28,6 +29,7 @@ import {
 } from "../../lib/trea-core";
 import { UnifiedAccountSummary } from "./UnifiedAccountSummary";
 import { DepositModal, type DepositAsset } from "./DepositModal";
+import { WithdrawModal } from "./WithdrawModal";
 import {
   buildWithdrawVelocityUsdtTx,
   fetchVelocityDepositedUsdt,
@@ -50,6 +52,7 @@ export function AccountMarginSidebar({
   const { walletBalance: _walletBalance, agentWallet, setAgentWallet, bumpSessionVersion } = useAppStore();
   const showToast = useToastStore((s) => s.showToast);
   const [depositInfoOpen, setDepositInfoOpen] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [airdropping, setAirdropping] = useState(false);
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultAmountSol, setVaultAmountSol] = useState("0.1");
@@ -75,6 +78,20 @@ export function AccountMarginSidebar({
     refreshVault();
   }, [connection, targetAddress, availableUsdc, filledPositions.length]);
 
+  useEffect(() => {
+    if ((!withdrawOpen && !depositInfoOpen) || !effectiveAddress) return;
+    let active = true;
+    buildOnChainTradingAccount(connection, effectiveAddress)
+      .then((updated) => {
+        if (active && updated) setAgentWallet(updated);
+      })
+      .catch(() => {});
+    refreshVault();
+    return () => {
+      active = false;
+    };
+  }, [withdrawOpen, depositInfoOpen, connection, effectiveAddress]);
+
   const handleAirdropSol = async () => {
     if (!effectiveAddress || airdropping) return;
     setAirdropping(true);
@@ -94,7 +111,7 @@ export function AccountMarginSidebar({
         variant: "success",
         title: "Airdrop Confirmed",
         message: msg,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       const msg = parseSolanaTxError(err);
@@ -122,7 +139,6 @@ export function AccountMarginSidebar({
     setVaultBusy(true);
     setStatusMsg(null);
     const surfpool = isSurfpoolRpc(SOLANA_RPC_URL);
-    const clusterParam = "mainnet-beta";
     try {
       const kp = getTradingKeypair(ownerKey);
       if (!kp) {
@@ -147,7 +163,7 @@ export function AccountMarginSidebar({
         tx.add(createAssociatedTokenAccountIdempotentInstruction(publicKey, toAta, kp.publicKey, mint));
         tx.add(createTransferInstruction(fromAta, toAta, publicKey, rawAmt));
         sig = await sendTransaction(tx, connection);
-        await connection.confirmTransaction(sig, "confirmed");
+        await confirmSignature(connection, sig, "confirmed");
       } else {
         if (kind === "deposit") {
           const tradingBal = await connection.getBalance(kp.publicKey, "confirmed");
@@ -164,7 +180,7 @@ export function AccountMarginSidebar({
             : await buildWithdrawVaultTx(connection, kp.publicKey, amt);
         tx.partialSign(kp);
         sig = await connection.sendRawTransaction(tx.serialize());
-        await connection.confirmTransaction(sig, "confirmed");
+        await confirmSignature(connection, sig, "confirmed");
       }
 
       if (!surfpool) {
@@ -188,7 +204,9 @@ export function AccountMarginSidebar({
               ? "Deposit Confirmed"
               : "Withdraw Confirmed",
         message: msg,
-        explorerUrl: surfpool ? undefined : `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: sig.startsWith("surfpool-")
+          ? getExplorerAddressUrl(kp.publicKey.toBase58())
+          : getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       const msg = parseSolanaTxError(err);
@@ -204,18 +222,17 @@ export function AccountMarginSidebar({
     }
   };
 
-  const handleSweepToMainWallet = async () => {
+  const handleWithdrawToMainWallet = async (amount: number, asset: DepositAsset) => {
     if (!publicKey || !effectiveAddress || vaultBusy) {
       showToast({
         variant: "error",
         title: "Main Wallet Required",
-        message: "Connect your main Solana wallet to sweep funds back.",
+        message: "Connect your main Solana wallet to withdraw funds.",
       });
       return;
     }
     setVaultBusy(true);
     setStatusMsg(null);
-    const clusterParam = "mainnet-beta";
     try {
       const kp = getTradingKeypair(effectiveAddress);
       if (!kp) {
@@ -223,76 +240,109 @@ export function AccountMarginSidebar({
       }
       touchTradingSession(effectiveAddress);
 
-      if (filledPositions.length === 0) {
-        for (const subId of [0, 1]) {
-          const dep = await fetchVelocityDepositedUsdt(connection, kp.publicKey, [subId]).catch(() => 0);
-          if (dep <= 0.05) continue;
-          const amt = dep > 1 ? dep - 0.5 : dep * 0.85;
-          const { tx: wTx } = await buildWithdrawVelocityUsdtTx({
-            connection,
-            walletPubkey: kp.publicKey,
-            amountUsdt: Math.max(0.01, amt),
-            subAccountId: subId,
-            reduceOnly: true,
-          });
-          wTx.sign(kp);
-          const wSig = await connection.sendRawTransaction(wTx.serialize());
-          await connection.confirmTransaction(wSig, "confirmed");
-        }
-      }
-
       const tx = new Transaction();
-      let itemsMoved = 0;
-
-      for (const mintAddr of [getVelocityUsdtMint(), SPL_MINTS.USDC, PM_AMM_COLLATERAL_MINT]) {
-        const mint = new PublicKey(mintAddr);
-        const fromAta = getAssociatedTokenAddressSync(mint, kp.publicKey);
-        const toAta = getAssociatedTokenAddressSync(mint, publicKey);
-        const bal = await connection.getTokenAccountBalance(fromAta, "confirmed").catch(() => null);
-        const rawAmt = BigInt(bal?.value?.amount || "0");
-        if (rawAmt > 0n) {
-          tx.add(createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, toAta, publicKey, mint));
-          tx.add(createTransferInstruction(fromAta, toAta, kp.publicKey, rawAmt));
-          itemsMoved++;
-        }
-      }
-
       const solBal = await connection.getBalance(kp.publicKey, "confirmed");
-      const feeReserve = 10_000;
-      if (solBal > feeReserve) {
+      if (asset === "SOL") {
+        const requestedLamports = Math.round(amount * 1e9);
+        const maxSendable = Math.max(0, solBal - 10_000);
+        const lamports = Math.min(requestedLamports, maxSendable);
+        if (lamports <= 0) {
+          throw new Error("Insufficient SOL balance in Trading Account.");
+        }
         tx.add(
           SystemProgram.transfer({
             fromPubkey: kp.publicKey,
             toPubkey: publicKey,
-            lamports: solBal - feeReserve,
+            lamports,
           })
         );
-        itemsMoved++;
-      }
+      } else {
+        if (solBal < 5_000) {
+          throw new Error("Insufficient SOL in Trading Account to pay transaction fee.");
+        }
+        const mintAddr = asset === "USDT" ? getVelocityUsdtMint() : PM_AMM_COLLATERAL_MINT;
+        const mint = new PublicKey(mintAddr);
+        let fromAccount = getAssociatedTokenAddressSync(mint, kp.publicKey);
+        const toAta = getAssociatedTokenAddressSync(mint, publicKey);
+        const bal = await connection.getTokenAccountBalance(fromAccount, "confirmed").catch(() => null);
+        let rawAmt = BigInt(bal?.value?.amount || "0");
+        if (rawAmt === 0n) {
+          const parsed = await connection
+            .getParsedTokenAccountsByOwner(kp.publicKey, { mint }, "confirmed")
+            .catch(() => null);
+          const tokenAmountOf = (data: unknown): bigint => {
+            if (!data || typeof data !== "object" || !("parsed" in data)) return 0n;
+            const parsedInfo = (data as { parsed?: { info?: { tokenAmount?: { amount?: string } } } }).parsed;
+            return BigInt(parsedInfo?.info?.tokenAmount?.amount || "0");
+          };
+          const firstNonZero = parsed?.value.find((acc) => tokenAmountOf(acc.account.data) > 0n);
+          if (firstNonZero) {
+            fromAccount = firstNonZero.pubkey;
+            rawAmt = tokenAmountOf(firstNonZero.account.data);
+          }
+        }
+        const targetRaw = BigInt(Math.round(amount * 1e6));
+        if (targetRaw <= 0n) {
+          throw new Error("Amount must be at least 0.000001.");
+        }
 
-      if (itemsMoved === 0) {
-        throw new Error("No sweepable SOL or SPL balance in Trading Account.");
+        if (asset === "USDT" && rawAmt < targetRaw && filledPositions.length === 0) {
+          const shortfallUsdt = Number(targetRaw - rawAmt) / 1e6;
+          for (const subId of [0, 1]) {
+            const dep = await fetchVelocityDepositedUsdt(connection, kp.publicKey, [subId]).catch(() => 0);
+            if (dep <= 0.05) continue;
+            const pull = Math.min(shortfallUsdt, dep > 1 ? dep - 0.5 : dep * 0.85);
+            if (pull <= 0.01) continue;
+            const { tx: wTx } = await buildWithdrawVelocityUsdtTx({
+              connection,
+              walletPubkey: kp.publicKey,
+              amountUsdt: pull,
+              subAccountId: subId,
+              reduceOnly: true,
+            });
+            wTx.sign(kp);
+            const wSig = await connection.sendRawTransaction(wTx.serialize());
+            await confirmSignature(connection, wSig, "confirmed");
+          }
+          const refreshed = await connection.getTokenAccountBalance(fromAccount, "confirmed").catch(() => null);
+          rawAmt = BigInt(refreshed?.value?.amount || "0");
+        }
+
+        const transferRaw = rawAmt < targetRaw ? rawAmt : targetRaw;
+        if (transferRaw <= 0n) {
+          throw new Error(`No ${asset} balance found in Trading Account (${kp.publicKey.toBase58().slice(0, 6)}...).`);
+        }
+
+        const toAtaInfo = await connection.getAccountInfo(toAta, "confirmed").catch(() => null);
+        if (!toAtaInfo) {
+          if (solBal < 2_050_000) {
+            throw new Error("Trading Account needs ~0.0021 SOL to create destination token account.");
+          }
+          tx.add(createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, toAta, publicKey, mint));
+        }
+        tx.add(createTransferInstruction(fromAccount, toAta, kp.publicKey, transferRaw));
       }
 
       tx.feePayer = kp.publicKey;
       tx.recentBlockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
       tx.sign(kp);
       const sig = await connection.sendRawTransaction(tx.serialize());
-      await connection.confirmTransaction(sig, "confirmed");
+      await confirmSignature(connection, sig, "confirmed");
       const updated = await buildOnChainTradingAccount(connection, effectiveAddress);
       setAgentWallet(updated);
-      const msg = "Swept Trading Account funds to Main Wallet.";
+      const msg = `Withdrew ${amount} ${asset} to Main Wallet.`;
       setStatusMsg(msg);
       showToast({
         variant: "success",
-        title: "Sweep Confirmed",
+        title: "Withdraw Confirmed",
         message: msg,
-        explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=${clusterParam}`,
+        explorerUrl: getExplorerTxUrl(sig),
       });
     } catch (err: any) {
       const msg = parseSolanaTxError(err);
       setStatusMsg(msg);
-      showToast({ variant: "error", title: "Sweep Failed", message: msg });
+      showToast({ variant: "error", title: "Withdraw Failed", message: msg });
+      throw err;
     } finally {
       setVaultBusy(false);
     }
@@ -336,7 +386,7 @@ export function AccountMarginSidebar({
   const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
 
   return (
-    <div className="flex flex-col gap-3 border border-border bg-panel rounded-xl p-3.5">
+    <div className="flex flex-col gap-3 border border-border bg-card rounded-xl p-3.5">
       <div className="grid grid-cols-2 gap-2">
         <ActionButton
           variant="warmGold"
@@ -357,24 +407,14 @@ export function AccountMarginSidebar({
           <Button
             variant="secondary"
             size="sm"
-            disabled={vaultBusy}
-            onClick={() => handleVaultAction("withdraw")}
+            disabled={vaultBusy || !publicKey}
+            onClick={() => setWithdrawOpen(true)}
+            title="Withdraw Trading Account funds back to Main Wallet"
           >
             {vaultBusy ? "Processing..." : "Withdraw"}
           </Button>
         )}
       </div>
-      {publicKey && gateState === "unlocked" && (
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={vaultBusy}
-          onClick={handleSweepToMainWallet}
-          className="w-full text-[11px] font-medium text-muted hover:text-ink"
-        >
-          Withdraw / Sweep to Main Wallet
-        </Button>
-      )}
 
       <DepositModal
         open={depositInfoOpen}
@@ -389,6 +429,18 @@ export function AccountMarginSidebar({
           await handleVaultAction("deposit", amt, selectedAsset);
         }}
         onAirdropSol={handleAirdropSol}
+      />
+
+      <WithdrawModal
+        open={withdrawOpen}
+        onClose={() => setWithdrawOpen(false)}
+        mainWalletAddress={publicKey?.toBase58() ?? ""}
+        availableSol={availableSol}
+        availableUsdc={availableUsdc}
+        availableUsdt={(agentWallet?.splBalances?.usdt ?? 0) + (filledPositions.length === 0 ? velocityUsdt : 0)}
+        busy={vaultBusy}
+        statusMsg={statusMsg}
+        onWithdraw={handleWithdrawToMainWallet}
       />
 
       {statusMsg && <div className="text-[10.5px] text-muted">{statusMsg}</div>}

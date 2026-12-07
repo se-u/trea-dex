@@ -6,15 +6,14 @@ export const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "").replace(/\/+$
 
 // trea_core (permit + vault + conditional orders). Declared in
 // programs/trea-core/src/lib.rs, present on devnet and mainnet.
-export const PROGRAM_ID = "AbnSM5AnHMmLEymv2KbEYWK8VVSZUouDnSVVpKhnLUWe";
+export const PROGRAM_ID = "E42yC9FK9ZJyJthH83f3TodsUGQDVGT5nV8gYbQZK5tE";
 export const VELOCITY_PROGRAM_ID = "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P";
 // pm-AMM curve. Found on mainnet and devnet.
 export const PM_AMM_PROGRAM_ID = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 export const PM_AMM_COLLATERAL_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 // trea_hedge (market rules, hedge policies, zkTLS resolver). Declared in
-// programs/trea-hedge/src/lib.rs. Absent from mainnet and devnet as of writing,
-// so create-market only simulates on a cluster where trea_hedge is deployed
-// (local Surfpool does have it).
+// programs/trea-hedge/src/lib.rs. Absent from mainnet-beta and devnet as of writing,
+// and deployed on hosted Surfpool (https://rpc.fokas.id) as well as local Surfpool.
 export const PERP_PM_RESOLVER_PROGRAM_ID = "2ZBcyqxeFq3VWGuiGK1G2VX3r6irC5wzrqs16HwYm84y";
 export const RECLAIM_ORG_ID = "1c327249-574c-43f6-ba52-b60045c18957";
 export const RECLAIM_WITNESS_ADDRESS = "0x244897572368eadf65bfbc5aec98d8e5443a9072";
@@ -35,12 +34,14 @@ export const RPC_PRESETS: RpcPreset[] = [
     wsUrl: "ws://127.0.0.1:8900",
   },
   {
-    id: "mainnet",
-    label: "Solana Mainnet",
-    rpcUrl: "https://api.mainnet-beta.solana.com",
-    wsUrl: "wss://api.mainnet-beta.solana.com",
+    id: "trea-demo",
+    label: "Trea Surfpool Demo",
+    rpcUrl: "https://rpc.fokas.id",
+    wsUrl: "wss://rpc.fokas.id",
   },
 ];
+
+export const SURFPOOL_PRESET_IDS = new Set(["localnet", "trea-demo"]);
 
 const RPC_STORAGE_KEY = "trea_active_rpc_preset";
 
@@ -58,10 +59,17 @@ export function getActiveRpcPreset(): RpcPreset {
     if (samePreset) return samePreset;
     return {
       id: "env",
-      label: "Custom Env",
+      label: "Surfpool RPC",
       rpcUrl: envUrl,
-      wsUrl: import.meta.env?.VITE_SOLANA_WS_URL || "ws://127.0.0.1:8900",
+      wsUrl:
+        import.meta.env?.VITE_SOLANA_WS_URL ||
+        envUrl.replace(/^http/, "ws").replace(/:8899(\/|$)/, ":8900$1"),
     };
+  }
+  if (typeof window !== "undefined") {
+    const isLocalHost =
+      window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    return isLocalHost ? RPC_PRESETS[0] : RPC_PRESETS[1];
   }
   return RPC_PRESETS[0];
 }
@@ -75,7 +83,26 @@ export function setActiveRpcPreset(id: string): void {
 const activeRpc = getActiveRpcPreset();
 export const SOLANA_RPC_URL = activeRpc.rpcUrl;
 export const SOLANA_WS_URL = activeRpc.wsUrl;
-export const SOLANA_EXPLORER_URL = `https://explorer.solana.com/address/${PERP_PM_RESOLVER_PROGRAM_ID}`;
+
+export function getExplorerClusterQuery(rpcUrl = SOLANA_RPC_URL): string {
+  if (rpcUrl.includes("mainnet-beta.solana.com")) {
+    return "?cluster=mainnet-beta";
+  }
+  if (rpcUrl.includes("devnet.solana.com")) {
+    return "?cluster=devnet";
+  }
+  return `?cluster=custom&customUrl=${encodeURIComponent(rpcUrl)}`;
+}
+
+export function getExplorerTxUrl(signature: string, rpcUrl = SOLANA_RPC_URL): string {
+  return `https://explorer.solana.com/tx/${signature}${getExplorerClusterQuery(rpcUrl)}`;
+}
+
+export function getExplorerAddressUrl(address: string, rpcUrl = SOLANA_RPC_URL): string {
+  return `https://explorer.solana.com/address/${address}${getExplorerClusterQuery(rpcUrl)}`;
+}
+
+export const SOLANA_EXPLORER_URL = getExplorerAddressUrl(PERP_PM_RESOLVER_PROGRAM_ID);
 
 export const PYTH_FEEDS = {
   SOL: {

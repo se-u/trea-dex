@@ -1,4 +1,5 @@
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
+import { confirmSignature } from "./confirmTx";
 import { PROTOCOL_DAO, PmAmmClient, deriveNoMint, deriveYesMint, type MarketAccount, type SwapDirection } from "@pm-amm/sdk";
 import {
   createAssociatedTokenAccountIdempotentInstruction,
@@ -173,7 +174,7 @@ export async function signAndSendTxWithKeypair(
     tx.sign([signer]);
     try {
       const sig = await connection.sendRawTransaction(tx.serialize());
-      await connection.confirmTransaction(sig, "confirmed");
+      await confirmSignature(connection, sig, "confirmed");
       return sig;
     } catch (err) {
       throw asReadableSendError(err, await extractAndLogSimLogs(connection, tx, err));
@@ -187,7 +188,7 @@ export async function signAndSendTxWithKeypair(
     tx.partialSign(signer);
     try {
       const sig = await connection.sendRawTransaction(tx.serialize());
-      await connection.confirmTransaction({ signature: sig, ...latest }, "confirmed");
+      await confirmSignature(connection, sig, "confirmed");
       return sig;
     } catch (err) {
       throw asReadableSendError(err, await extractAndLogSimLogs(connection, tx, err));
@@ -197,7 +198,7 @@ export async function signAndSendTxWithKeypair(
   tx.partialSign(signer);
   try {
     const sig = await connection.sendRawTransaction(tx.serialize());
-    await connection.confirmTransaction(sig, "confirmed");
+    await confirmSignature(connection, sig, "confirmed");
     return sig;
   } catch (err) {
     throw asReadableSendError(err, await extractAndLogSimLogs(connection, tx, err));
@@ -473,7 +474,7 @@ export async function executeCreateMarketBundleWithKeypair(params: {
 
     markDone(0);
     const sig = await connection.sendRawTransaction(atomicTx.serialize());
-    await connection.confirmTransaction(sig, "confirmed");
+    await confirmSignature(connection, sig, "confirmed");
     invalidateMarketsCache();
     markDone(1, sig);
     return { marketPda, signatures: [sig], atomic: true };
@@ -558,7 +559,7 @@ export async function topUpTradingAccountSolFromMainWallet(params: {
     })
   );
   const sig = await params.sendTransaction(tx, params.connection);
-  await params.connection.confirmTransaction(sig, "confirmed");
+  await confirmSignature(params.connection, sig, "confirmed");
   return sig;
 }
 

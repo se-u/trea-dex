@@ -38,6 +38,8 @@ export interface AppStoreState {
   securitySaving: boolean;
   loading: boolean;
   isRunning: boolean;
+  cgAnchor: { asset: string; spotPrice: number; basisPct: number | null } | null;
+  setCgAnchor: (anchor: { asset: string; spotPrice: number; basisPct: number | null } | null) => void;
 
   setWalletConnection: (payload: {
     walletAddress: string;
@@ -177,6 +179,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
   setSecuritySaving: (securitySaving) => set({ securitySaving }),
   setLoading: (loading) => set({ loading }),
   setIsRunning: (isRunning) => set({ isRunning }),
+  cgAnchor: null,
+  setCgAnchor: (cgAnchor) => set({ cgAnchor }),
   sessionVersion: 0,
   bumpSessionVersion: () => set((s) => ({ sessionVersion: s.sessionVersion + 1 })),
   establishModalOpen: false,

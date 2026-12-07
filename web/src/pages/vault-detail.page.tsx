@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { SOLANA_RPC_URL } from "../config";
+import { SOLANA_RPC_URL, getExplorerTxUrl } from "../config";
 import { useTradingSessionGate } from "../hooks/useTradingSessionGate";
 import { useAllLpVaultsQuery, useLpVaultQuery, useVaultAllocationsQuery, useVaultDepositorQuery } from "../hooks/queries/useVaultQueries";
 import { useChainNowQuery, usePmAmmClient, usePmAmmMarketsQuery } from "../hooks/queries/usePmAmmQueries";
@@ -141,7 +141,7 @@ export function VaultDetailView({ vaultId, onBack }: VaultDetailViewProps) {
           variant: "success",
           title: "Deposited into Vault",
           message: `Deposited $${amt.toFixed(2)} USDC into ${vault.name}.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
       } else {
         if (userShares <= 0n || userEquityUsd <= 0) {
@@ -159,7 +159,7 @@ export function VaultDetailView({ vaultId, onBack }: VaultDetailViewProps) {
           variant: "success",
           title: "Withdrew from Vault",
           message: `Withdrew ~$${Math.min(amt, userEquityUsd).toFixed(2)} USDC from ${vault.name}.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
       }
       setModalAction(null);
@@ -338,7 +338,7 @@ export function VaultDetailView({ vaultId, onBack }: VaultDetailViewProps) {
                         variant: "success",
                         title: "Keeper Updated",
                         message: `Authorized ${newKeeper.toBase58().slice(0, 8)}...`,
-                        explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+                        explorerUrl: getExplorerTxUrl(sig),
                       });
                     } catch (err: any) {
                       showToast({
@@ -376,7 +376,7 @@ export function VaultDetailView({ vaultId, onBack }: VaultDetailViewProps) {
                         variant: "success",
                         title: "Operator Fees Claimed",
                         message: `Claimed $${(Number(vault.accruedOperatorFeesRaw) / 1e6).toFixed(2)} USDC.`,
-                        explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+                        explorerUrl: getExplorerTxUrl(sig),
                       });
                     } catch (err: any) {
                       showToast({
@@ -411,7 +411,7 @@ export function VaultDetailView({ vaultId, onBack }: VaultDetailViewProps) {
                       message: vault.paused
                         ? "Keeper allocations are re-enabled."
                         : "Allocations halted. Withdrawals remain open.",
-                      explorerUrl: `https://explorer.solana.com/tx/${sig}`,
+                      explorerUrl: getExplorerTxUrl(sig),
                     });
                   } catch (err: any) {
                     showToast({

@@ -14,6 +14,9 @@ const TrySandboxView = lazy(() =>
 const StatsView = lazy(() =>
   import("./pages/stats.page").then((m) => ({ default: m.StatsView }))
 );
+const LeaderboardView = lazy(() =>
+  import("./pages/leaderboard.page").then((m) => ({ default: m.LeaderboardView }))
+);
 const VaultsView = lazy(() =>
   import("./pages/vaults.page").then((m) => ({ default: m.VaultsView }))
 );
@@ -21,12 +24,13 @@ const VaultDetailView = lazy(() =>
   import("./pages/vault-detail.page").then((m) => ({ default: m.VaultDetailView }))
 );
 
-export type AppRoute = "trade" | "outcomes" | "vaults" | "stats";
+export type AppRoute = "trade" | "outcomes" | "vaults" | "leaderboard" | "stats";
 
 export const ROUTES = {
   trade: "/trade",
   outcomes: "/outcomes",
   vaults: "/vaults",
+  leaderboard: "/leaderboard",
   stats: "/stats",
 } as const;
 
@@ -41,6 +45,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { route: "trade", path: ROUTES.trade, label: "Trade" },
   { route: "outcomes", path: ROUTES.outcomes, label: "Outcomes" },
   { route: "vaults", path: ROUTES.vaults, label: "Vaults" },
+  { route: "leaderboard", path: ROUTES.leaderboard, label: "Leaderboard" },
   { route: "stats", path: ROUTES.stats, label: "Stats" },
 ];
 
@@ -52,6 +57,7 @@ export function useAppRouter() {
     const clean = (location.pathname.replace(/\/+$/, "") || "/").toLowerCase();
     if (clean === "/outcomes" || clean.startsWith("/outcomes/")) return "outcomes";
     if (clean === "/vaults" || clean.startsWith("/vaults/")) return "vaults";
+    if (clean === "/leaderboard") return "leaderboard";
     if (clean === "/stats") return "stats";
     return "trade";
   }, [location.pathname]);
@@ -165,6 +171,7 @@ export function MainViewport(props: MainViewportProps) {
         <Route path={`${ROUTES.outcomes}/:marketId`} element={<OutcomeDetailRoute navigate={props.navigate} />} />
         <Route path={ROUTES.vaults} element={<VaultsView />} />
         <Route path={`${ROUTES.vaults}/:vaultId`} element={<VaultDetailRoute navigate={props.navigate} />} />
+        <Route path={ROUTES.leaderboard} element={<LeaderboardView />} />
         <Route path={ROUTES.stats} element={<StatsView />} />
         <Route path="*" element={<Navigate to={ROUTES.trade} replace />} />
       </Routes>

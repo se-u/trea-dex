@@ -52,6 +52,15 @@ interface PositionedBubble {
   clampedEdge: boolean;
 }
 
+export interface ChartOpenOrder {
+  id: string;
+  side: "long" | "short";
+  price: number;
+  sizeUnits: number;
+  orderKind: "limit" | "tp" | "sl" | "trigger";
+  label?: string;
+}
+
 interface TokenTradingChartProps {
   symbol: string;
   candles: TokenChartCandle[];
@@ -59,6 +68,7 @@ interface TokenTradingChartProps {
   onChangeInterval: (iv: string) => void;
   bubbles: ChartTradeBubble[];
   openPositions: OpenPositionDetail[];
+  openOrders?: ChartOpenOrder[];
   liveMarkPrice: number;
   loading?: boolean;
   highlightedId?: string | null;
@@ -67,7 +77,7 @@ interface TokenTradingChartProps {
   bids?: OrderBookRow[];
 }
 
-const INTERVALS = ["1m", "5m", "15m", "1h", "4h"] as const;
+const INTERVALS = ["30m", "4h", "1d"] as const;
 
 type BubbleFilter = "all" | "long" | "short" | "swap";
 
@@ -87,6 +97,7 @@ export function TokenTradingChart({
   onChangeInterval,
   bubbles,
   openPositions,
+  openOrders = [],
   liveMarkPrice,
   loading = false,
   highlightedId,
@@ -379,6 +390,16 @@ export function TokenTradingChart({
     for (const pos of openPositions) {
       if (pos.entryPrice > 0) {
         const isShort = pos.side.toLowerCase() === "short";
+        const pnl =
+          typeof pos.unrealizedPnlUsd === "number"
+            ? pos.unrealizedPnlUsd
+            : liveMarkPrice > 0 && pos.sizeAsset && pos.sizeAsset > 0
+              ? (isShort ? pos.entryPrice - liveMarkPrice : liveMarkPrice - pos.entryPrice) * pos.sizeAsset
+              : null;
+        const pnlSuffix =
+          pnl !== null && Number.isFinite(pnl)
+            ? ` · ${pnl >= 0 ? "+" : "-"}$${Math.abs(pnl).toFixed(2)}`
+            : "";
         priceLinesRef.current.push(
           cSeries.createPriceLine({
             price: pos.entryPrice,
@@ -386,7 +407,7 @@ export function TokenTradingChart({
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
-            title: `${pos.side.toUpperCase()} ${pos.leverage}x Entry`,
+            title: `${pos.side.toUpperCase()} ${pos.leverage}x${pnlSuffix}`,
           })
         );
       }
@@ -406,7 +427,35 @@ export function TokenTradingChart({
         }
       }
     }
-  }, [openPositions, liveMarkPrice]);
+
+    for (const ord of openOrders) {
+      if (!(ord.price > 0)) continue;
+      const isTp = ord.orderKind === "tp";
+      const isSl = ord.orderKind === "sl";
+      const color = isTp
+        ? t.colorLong
+        : isSl
+          ? t.colorWarning
+          : ord.side === "short"
+            ? t.colorShort
+            : t.colorLong;
+      const defaultLabel = isTp
+        ? `TP ${ord.sizeUnits.toFixed(2)}`
+        : isSl
+          ? `SL ${ord.sizeUnits.toFixed(2)}`
+          : `Limit ${ord.side === "long" ? "BUY" : "SELL"} ${ord.sizeUnits.toFixed(2)}`;
+      priceLinesRef.current.push(
+        cSeries.createPriceLine({
+          price: ord.price,
+          color,
+          lineWidth: 1,
+          lineStyle: isTp || isSl ? LineStyle.SparseDotted : LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: ord.label ?? defaultLabel,
+        })
+      );
+    }
+  }, [openPositions, openOrders, liveMarkPrice]);
 
   // Recalculate bubble overlay coordinates when bubble filters or visible dataset update
   useEffect(() => {
@@ -607,7 +656,7 @@ export function TokenTradingChart({
           );
         })()}
 
-        <div className="pointer-events-none absolute left-0 top-0 z-10 flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-panel px-2.5 py-1 backdrop-blur-[2px]">
+        <div className="pointer-events-none absolute left-0 top-0 z-10 flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-transparent px-2.5 py-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {chartView === "price" ? (
               <>

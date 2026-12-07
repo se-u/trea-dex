@@ -5,21 +5,21 @@ import { PmAmmClient, mapAnchorError, type SwapDirection } from "@pm-amm/sdk";
 import { PM_AMM_PROGRAM_ID } from "../web/src/config";
 import { marketState, minOutput, quoteSwap } from "../web/src/lib/predictive";
 
-const RPC_URL = process.env.SURFPOOL_RPC_URL || "http://127.0.0.1:8899";
+const RPC_URL = process.env.SOLANA_RPC_URL || "http://127.0.0.1:8899";
 const PROGRAM_ID = new PublicKey(PM_AMM_PROGRAM_ID);
 
 function makeWallet(kp: Keypair): Wallet {
   return {
     publicKey: kp.publicKey,
     payer: kp,
-    signTransaction: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(
+    signTransaction: async <T extends { partialSign?: (...args: unknown[]) => void; sign?: (...args: unknown[]) => void }>(
       tx: T
     ) => {
       if ("version" in tx && typeof tx.sign === "function") tx.sign([kp]);
       else if (typeof tx.partialSign === "function") tx.partialSign(kp);
       return tx;
     },
-    signAllTransactions: async <T extends { partialSign?: (...args: any[]) => void; sign?: (...args: any[]) => void }>(
+    signAllTransactions: async <T extends { partialSign?: (...args: unknown[]) => void; sign?: (...args: unknown[]) => void }>(
       txs: T[]
     ) => {
       for (const tx of txs) {

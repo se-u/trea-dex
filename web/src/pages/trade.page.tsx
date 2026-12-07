@@ -47,7 +47,12 @@ import { type LiveTradeTick } from "../components/trade/OrderBookPanel";
 import { ROUTES } from "../router";
 import { Group, Panel, useDefaultLayout } from "react-resizable-panels";
 import { ResizeHandle } from "../components/ui/ResizeHandle";
-import { TokenTradingChart, type TokenChartCandle } from "../components/trade/TokenTradingChart";
+import { CoinGeckoAttribution } from "../components/ui/CoinGeckoAttribution";
+import {
+  TokenTradingChart,
+  type ChartOpenOrder,
+  type TokenChartCandle,
+} from "../components/trade/TokenTradingChart";
 import { OutcomeTradeCard } from "../components/outcomes/OutcomeTradeCard";
 import { OutcomeProbabilityChart } from "../components/outcomes/OutcomeProbabilityChart";
 import {
@@ -65,7 +70,9 @@ import {
   PYTH_FEEDS,
   SOLANA_RPC_URL,
   SOLANA_WS_URL,
+  getExplorerTxUrl,
 } from "../config";
+import { confirmSignature } from "../lib/confirmTx";
 import {
   buildCloseVelocityPerpTx,
   buildFillVelocityPerpOrderTx,
@@ -136,7 +143,20 @@ function normalizeTokenSelection(rawSymbol: string): {
 
 function buildAnchorCandles(anchorPrice: number, interval: string, count = 90): TokenChartCandle[] {
   const safe = anchorPrice > 0 ? anchorPrice : 100;
-  const stepSec = interval === "1m" ? 60 : interval === "5m" ? 300 : interval === "15m" ? 900 : interval === "4h" ? 14400 : 3600;
+  const stepSec =
+    interval === "30m"
+      ? 1800
+      : interval === "1d"
+      ? 86400
+      : interval === "4h"
+      ? 14400
+      : interval === "1m"
+      ? 60
+      : interval === "5m"
+      ? 300
+      : interval === "15m"
+      ? 900
+      : 3600;
   const nowSec = Math.floor(Date.now() / 1000);
   const candles: TokenChartCandle[] = [];
   let prev = safe * 0.985;
@@ -205,7 +225,7 @@ export function TokenDetailView({
   );
 
   const sel = useMemo(() => normalizeTokenSelection(symbol), [symbol]);
-  const [interval, setIntervalStr] = useState<string>("1h");
+  const [interval, setIntervalStr] = useState<string>("4h");
   const [livePrice, setLivePrice] = useState<number>(sel.perpAsset === "BTC" ? 90000 : sel.perpAsset === "ETH" ? 3000 : 140);
   const [markPrices, setMarkPrices] = useState<Record<string, number>>({});
   const [candles, setCandles] = useState<TokenChartCandle[]>([]);
@@ -231,8 +251,14 @@ export function TokenDetailView({
   const [userOutcomes, setUserOutcomes] = useState<UserOutcomeItem[]>([]);
   const [bookTab, setBookTab] = useState<"book" | "trades">("book");
   const [cgBook, setCgBook] = useState<CoinGeckoPerpBook | null>(null);
+  const [cgSpotPrice, setCgSpotPrice] = useState<number | null>(null);
   const [oraclePrice, setOraclePrice] = useState<number | null>(null);
   const [nSigFigs, setNSigFigs] = useState<number>(4);
+  const [selectedBookPrice, setSelectedBookPrice] = useState<{
+    price: number;
+    decimals: number;
+    nonce: number;
+  } | null>(null);
   const [liveTrades, setLiveTrades] = useState<LiveTradeTick[]>([]);
   const [pythConnected, setPythConnected] = useState<boolean>(false);
   const livePriceRef = useRef<number>(livePrice);
@@ -393,28 +419,40 @@ export function TokenDetailView({
         .catch(() => {});
     }
 
-    const [mList, rulesMap, perpsList, indexedHist, velUsdt, chainNow] = await Promise.all([
-      fetchAllPmAmmMarkets(pmAmmClient).catch(() => []),
-      fetchMarketRulesMap(connection).catch(() => new Map<string, MarketRuleInfo>()),
+    const [mListRes, rulesMapRes, perpsList, indexedHist, velUsdt, chainNow] = await Promise.all([
+      fetchAllPmAmmMarkets(pmAmmClient)
+        .then((v) => ({ ok: true as const, value: v }))
+        .catch(() => ({ ok: false as const })),
+      fetchMarketRulesMap(connection)
+        .then((v) => ({ ok: true as const, value: v }))
+        .catch(() => ({ ok: false as const })),
       userPubkey ? fetchVelocityUserPerps(connection, userPubkey).catch(() => []) : Promise.resolve([]),
       userPubkey ? fetchIndexedOrderHistory(userPubkey.toBase58()).catch(() => []) : Promise.resolve([]),
       userPubkey ? fetchVelocityDepositedUsdt(connection, userPubkey).catch(() => 0) : Promise.resolve(0),
       fetchOnChainClockSeconds(connection),
     ]);
     setOnChainNowSec(chainNow);
-    setMarketRulesMap(rulesMap);
+    if (rulesMapRes.ok) {
+      setMarketRulesMap(rulesMapRes.value);
+    }
     setVelocityUsdt(velUsdt);
     setVelocityHistory(indexedHist);
 
-    const activeMkts = mList.filter((m) => isMarketTradeable(m.account, chainNow));
-    const nonExpiredMkts =
-      activeMkts.length > 0
-        ? activeMkts
-        : mList.filter((m) => {
-            const st = marketState(m.account, chainNow);
-            return !st.resolved && !st.expired;
-          });
-    setMarkets(nonExpiredMkts);
+    const mList = mListRes.ok ? mListRes.value : [];
+    const nonExpiredMkts = mListRes.ok
+      ? (() => {
+          const activeMkts = mList.filter((m) => isMarketTradeable(m.account, chainNow));
+          return activeMkts.length > 0
+            ? activeMkts
+            : mList.filter((m) => {
+                const st = marketState(m.account, chainNow);
+                return !st.resolved && !st.expired;
+              });
+        })()
+      : null;
+    if (nonExpiredMkts) {
+      setMarkets(nonExpiredMkts);
+    }
     setActivePerps([
       ...perpsList,
     ]);
@@ -457,9 +495,11 @@ export function TokenDetailView({
       }
       setUserOutcomes(outcomesList);
     }
-    const selectedIsActive = nonExpiredMkts.some((m) => m.publicKey.toBase58() === selectedMarketKey);
-    if ((!selectedMarketKey || !selectedIsActive) && nonExpiredMkts[0]) {
-      setSelectedMarketKey(nonExpiredMkts[0].publicKey.toBase58());
+    if (nonExpiredMkts) {
+      const selectedIsActive = nonExpiredMkts.some((m) => m.publicKey.toBase58() === selectedMarketKey);
+      if ((!selectedMarketKey || !selectedIsActive) && nonExpiredMkts[0]) {
+        setSelectedMarketKey(nonExpiredMkts[0].publicKey.toBase58());
+      }
     }
   }, [sel.feedId, interval, pmAmmClient, connection, effectiveAddress, selectedMarketKey]);
 
@@ -572,6 +612,7 @@ export function TokenDetailView({
       const cgSpot = spotPrices[sel.perpAsset];
       if (cgSpot != null && cgSpot > 0) {
         latestCgRef.current = cgSpot;
+        setCgSpotPrice(cgSpot);
       }
       if (Object.keys(spotPrices).length > 0) {
         setMarkPrices((prev) => ({ ...prev, ...spotPrices }));
@@ -788,7 +829,7 @@ export function TokenDetailView({
           variant: "success",
           title: "Gap Hedge Activated",
           message: `Activated ${sel.displaySymbol} 24/7 Gap Hedge on $PREDICT pm-AMM!`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
         await loadData();
         return;
@@ -933,7 +974,7 @@ export function TokenDetailView({
             : hedgeEnabled
               ? `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x + pm-AMM Shield${policyRegistered ? " & HedgePolicy PDA" : ""}${atomicExecuted ? " (1-Tx Atomic)" : ""}.`
               : `Executed ${side.toUpperCase()} ${sel.displaySymbol} ${leverage}x via Velocity Perps.`,
-        explorerUrl: `https://explorer.solana.com/tx/${finalSig}?cluster=mainnet-beta`,
+        explorerUrl: getExplorerTxUrl(finalSig),
       });
       await loadData();
     } catch (err: any) {
@@ -1034,7 +1075,7 @@ export function TokenDetailView({
         sig = await connection.sendRawTransaction(built.tx.serialize());
       }
       if (sig !== "closed-local") {
-        await connection.confirmTransaction(sig, "confirmed");
+        await confirmSignature(connection, sig, "confirmed");
         await recordOrderHistory(activeKp.publicKey.toBase58(), {
           id: `tx-${sig.slice(0, 20)}`,
           asset: item.asset,
@@ -1061,7 +1102,7 @@ export function TokenDetailView({
             : `Closed ${item.asset}-PERP position and released margin.`,
         explorerUrl:
           sig !== "closed-local"
-            ? `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`
+            ? getExplorerTxUrl(sig)
             : undefined,
       });
     } catch (err: any) {
@@ -1090,7 +1131,7 @@ export function TokenDetailView({
         (built.tx as any).partialSign(activeKp);
       }
       const sig = await connection.sendRawTransaction(built.tx.serialize());
-      await connection.confirmTransaction(sig, "confirmed");
+      await confirmSignature(connection, sig, "confirmed");
       const refreshed = await fetchVelocityUserPerps(connection, activeKp.publicKey).catch(() => []);
       const stillOpen = refreshed.some(
         (p) => p.kind === "order" && p.orderId === item.orderId && p.marketIndex === item.marketIndex
@@ -1100,14 +1141,14 @@ export function TokenDetailView({
           variant: "info",
           title: "Order Not Filled Yet",
           message: `Tx confirmed, but Velocity vAMM did not cross ${item.asset}-PERP order #${item.orderId} yet.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
       } else {
         showToast({
           variant: "success",
           title: "Order Filled",
           message: `Filled ${item.asset}-PERP order #${item.orderId} against Velocity vAMM.`,
-          explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+          explorerUrl: getExplorerTxUrl(sig),
         });
       }
       await loadData();
@@ -1197,7 +1238,7 @@ export function TokenDetailView({
     : sel.displaySymbol;
 
   const chartPane = (
-    <div className="flex h-full min-w-0 flex-col">
+    <div className="flex h-full min-w-0 flex-col gap-1.5">
       <TokenTickerHeader
         displaySymbol={activeOutcomeMarket ? activeOutcomeTitle : sel.displaySymbol}
         badgeSymbol={activeOutcomeMarket ? "sol" : (sel.equityAsset ?? sel.perpAsset).toLowerCase()}
@@ -1233,7 +1274,7 @@ export function TokenDetailView({
         }}
       />
 
-       <div className="flex-1 min-h-[360px] overflow-hidden rounded-xl border border-border bg-panel">
+       <div className="flex-1 min-h-[360px] overflow-hidden rounded-xl border border-border bg-card">
         {activeOutcomeMarket && activeOutcomeState ? (
           <div className="p-3">
             <OutcomeProbabilityChart
@@ -1247,32 +1288,89 @@ export function TokenDetailView({
             />
           </div>
         ) : (
-          <TokenTradingChart
-            symbol={sel.displaySymbol}
-            candles={candles}
-            interval={interval}
-            onChangeInterval={setIntervalStr}
-            bubbles={[]}
-            openPositions={filledPositions.map((p, idx) => ({
-              id: `${p.asset}-${p.orderId ?? idx}`,
-              asset: p.asset,
-              side: p.side,
-              sizeUsd: p.entryNotionalUsd ?? 0,
-              entryPrice:
-                (p as { entryPriceUsd?: number }).entryPriceUsd ??
-                (p.sizeUnits > 0 && p.entryNotionalUsd ? p.entryNotionalUsd / p.sizeUnits : livePrice),
-              leverage,
-              venue: "Trea Core",
-              openedAt: "On-chain",
-            }))}
-            liveMarkPrice={livePrice}
-            asks={orderBookRows.asks}
-            bids={orderBookRows.bids}
-          />
+          <div className="flex h-full flex-col">
+            <div className="min-h-0 flex-1">
+              <TokenTradingChart
+                symbol={sel.displaySymbol}
+                candles={candles}
+                interval={interval}
+                onChangeInterval={setIntervalStr}
+                bubbles={[]}
+                openPositions={filledPositions
+                  .filter((p) => p.asset === sel.perpAsset)
+                  .map((p, idx) => ({
+                    id: `${p.asset}-${p.orderId ?? idx}`,
+                    asset: p.asset,
+                    side: p.side,
+                    sizeUsd: p.entryNotionalUsd ?? 0,
+                    sizeAsset: p.sizeUnits,
+                    entryPrice:
+                      (p as { entryPriceUsd?: number }).entryPriceUsd ??
+                      (p.sizeUnits > 0 && p.entryNotionalUsd ? p.entryNotionalUsd / p.sizeUnits : livePrice),
+                    leverage,
+                    venue: "Trea Core",
+                    openedAt: "On-chain",
+                  }))}
+                openOrders={openOrders
+                  .filter((o) => o.asset === sel.perpAsset)
+                  .map((o, idx): ChartOpenOrder | null => {
+                    const price = o.triggerPriceUsd ?? o.limitPriceUsd ?? 0;
+                    if (!(price > 0)) return null;
+                    const isTrigger = o.orderType === "trigger_market" || o.orderType === "trigger_limit";
+                    let orderKind: ChartOpenOrder["orderKind"] = isTrigger ? "trigger" : "limit";
+                    if (isTrigger && o.reduceOnly) {
+                      const pos = filledPositions.find((p) => p.asset === o.asset);
+                      const entry =
+                        pos && pos.sizeUnits > 0 && pos.entryNotionalUsd
+                          ? pos.entryNotionalUsd / pos.sizeUnits
+                          : livePrice;
+                      if (pos && entry > 0) {
+                        const isProfitable =
+                          (pos.side === "long" && price > entry) ||
+                          (pos.side === "short" && price < entry);
+                        orderKind = isProfitable ? "tp" : "sl";
+                      }
+                    }
+                    return {
+                      id: `ord-${o.asset}-${o.orderId ?? idx}`,
+                      side: o.side,
+                      price,
+                      sizeUnits: o.sizeUnits,
+                      orderKind,
+                    };
+                  })
+                  .filter((x): x is ChartOpenOrder => Boolean(x))}
+                liveMarkPrice={livePrice}
+                asks={orderBookRows.asks}
+                bids={orderBookRows.bids}
+              />
+            </div>
+            <div className="flex items-center justify-between border-t border-border/50 px-3 py-1">
+              <span className="font-mono text-[10.5px] text-muted">
+                Pyth · Velocity
+              </span>
+              <CoinGeckoAttribution prefix="OHLCV & Spot by" />
+            </div>
+          </div>
         )}
       </div>
     </div>
   );
+
+  const cgBasisPct =
+    cgSpotPrice && cgSpotPrice > 0 && livePrice > 0
+      ? ((livePrice - cgSpotPrice) / cgSpotPrice) * 100
+      : null;
+
+  useEffect(() => {
+    const setCgAnchor = useAppStore.getState().setCgAnchor;
+    if (cgSpotPrice && cgSpotPrice > 0) {
+      setCgAnchor({ asset: sel.perpAsset, spotPrice: cgSpotPrice, basisPct: cgBasisPct });
+    } else {
+      setCgAnchor(null);
+    }
+    return () => setCgAnchor(null);
+  }, [sel.perpAsset, cgSpotPrice, cgBasisPct]);
 
   const orderBookPane = (
     <OrderBookPanel
@@ -1283,6 +1381,8 @@ export function TokenDetailView({
       bids={orderBookRows.bids}
       spread={orderBookRows.spread}
       spreadPct={orderBookRows.spreadPct}
+      markPrice={markPrices[sel.perpAsset] ?? cgBook?.lastPrice ?? livePrice}
+      oraclePrice={oraclePrice ?? cgBook?.indexPrice ?? null}
       candles={candles}
       trades={liveTrades}
       fundingRate={cgBook?.fundingRate}
@@ -1290,6 +1390,13 @@ export function TokenDetailView({
       nSigFigs={nSigFigs}
       onChangeSigFigs={setNSigFigs}
       wsConnected={pythConnected || Boolean(cgBook)}
+      onSelectPrice={(price) =>
+        setSelectedBookPrice({
+          price,
+          decimals: nSigFigs >= 5 ? 3 : 2,
+          nonce: Date.now(),
+        })
+      }
     />
   );
 
@@ -1366,7 +1473,7 @@ export function TokenDetailView({
                   variant: "success",
                   title: "Winnings Claimed",
                   message: `Claimed resolved winnings on ${activeOutcomeTitle}.`,
-                  explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+                  explorerUrl: getExplorerTxUrl(sig),
                 });
               } else {
                 const dir = outcomeSide === "yes" ? "yesToUsdc" : "noToUsdc";
@@ -1393,7 +1500,7 @@ export function TokenDetailView({
                   variant: "success",
                   title: `Sold ${outcomeSide.toUpperCase()}`,
                   message: `Sold ${sellAmt.toFixed(2)} ${outcomeSide.toUpperCase()} shares on ${activeOutcomeTitle}.`,
-                  explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+                  explorerUrl: getExplorerTxUrl(sig),
                 });
               }
             } else {
@@ -1413,7 +1520,7 @@ export function TokenDetailView({
                 variant: "success",
                 title: `Bought ${outcomeSide.toUpperCase()}`,
                 message: `Swapped ${outcomeAmount} USDC on ${activeOutcomeTitle}.`,
-                explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=mainnet-beta`,
+                explorerUrl: getExplorerTxUrl(sig),
               });
             }
             await loadData();
@@ -1470,6 +1577,7 @@ export function TokenDetailView({
         hedgeIsLiquidationGuard={isSelectedLiquidationGuard}
         liquidationGuardMarkets={liquidationGuardMarkets}
         eventCatalystMarkets={eventCatalystMarkets}
+        selectedBookPrice={selectedBookPrice}
         onSelectHedgeMarket={(key, pickedSide) => {
           setHedgeManualPick(true);
           setSelectedMarketKey(key);
@@ -1513,15 +1621,15 @@ export function TokenDetailView({
 
   if (!isDesktop) {
     return (
-      <div className="flex flex-col">
-        <div className="grid grid-cols-1 items-stretch">
+      <div className="flex flex-col gap-2 p-2">
+        <div className="grid grid-cols-1 items-stretch gap-2">
           {chartPane}
-          <div className="grid grid-cols-1 items-stretch sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-stretch gap-2 sm:grid-cols-2">
             {orderBookPane}
             {ticketPane}
           </div>
         </div>
-        <div className="grid grid-cols-1 items-stretch">
+        <div className="grid grid-cols-1 items-stretch gap-2">
           {positionsPane}
           {marginPane}
         </div>
@@ -1530,26 +1638,26 @@ export function TokenDetailView({
   }
 
   return (
-    <div className="h-[calc(100vh-52px)] min-h-[680px] w-full overflow-hidden ">
+    <div className="h-[calc(100vh-52px)] min-h-[680px] w-full overflow-hidden p-1.5">
       <Group
         orientation="horizontal"
         defaultLayout={bottomLayout}
         onLayoutChanged={onBottomLayoutChanged}
-        className="h-full w-full pl-1 pt-1 pr-1"
+        className="h-full w-full gap-1"
       >
         <Panel id="trade-left" defaultSize="76%" minSize="55%"  className="min-w-0 min-h-0 ">
           <Group
             orientation="vertical"
             defaultLayout={verticalLayout}
             onLayoutChanged={onVerticalLayoutChanged}
-            className="h-full w-full"
+            className="h-full w-full gap-1"
           >
             <Panel id="trade-top" defaultSize="66%" minSize="40%" className="min-h-0 ">
               <Group
                 orientation="horizontal"
                 defaultLayout={topLayout}
                 onLayoutChanged={onTopLayoutChanged}
-                className="h-full w-full"
+                className="h-full w-full gap-1"
               >
                 <Panel id="trade-chart" defaultSize="72%" minSize="50%" className="min-w-0 min-h-0 overflow-hidden">
                   {chartPane}

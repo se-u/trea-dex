@@ -93,10 +93,12 @@ export async function fetchMarketRulesMap(connection: Connection): Promise<Map<s
   const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
   const discHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("account:MarketRule"));
   const discBuf = Buffer.from(new Uint8Array(discHash).slice(0, 8));
+  const discB64 = discBuf.toString("base64");
 
-  const accounts = await connection
-    .getProgramAccounts(resolverProgramId, { commitment: "confirmed" })
-    .catch(() => []);
+  const accounts = await connection.getProgramAccounts(resolverProgramId, {
+    commitment: "confirmed",
+    filters: [{ memcmp: { offset: 0, bytes: discB64, encoding: "base64" } }],
+  });
 
   for (const { pubkey, account } of accounts) {
     const data = Buffer.from(account.data);
@@ -631,7 +633,17 @@ export async function buildAtomicPerpHedgeTx(params: {
   }).compileToV0Message(alts);
 
   const vTx = new VersionedTransaction(messageV0);
-  const serializedBytes = vTx.serialize().length;
+  let serializedBytes: number;
+  try {
+    serializedBytes = vTx.serialize().length;
+  } catch {
+    return {
+      atomicReady: false,
+      reason: "exceeds_1232_bytes",
+      serializedBytes: SOLANA_MAX_PACKET_BYTES + 1,
+      policyRegistered: false,
+    };
+  }
   if (serializedBytes > SOLANA_MAX_PACKET_BYTES) {
     return {
       atomicReady: false,

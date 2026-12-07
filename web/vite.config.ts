@@ -84,20 +84,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return;
-          if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("react-router")) {
-            return "vendor-react";
-          }
-          if (id.includes("lightweight-charts")) {
-            return "vendor-charts";
-          }
-          if (id.includes("@supabase/")) {
-            return "vendor-supabase";
-          }
-          if (id.includes("@solana/web3.js") || id.includes("@noble/") || id.includes("bn.js")) {
-            return "vendor-solana";
-          }
+        manualChunks: {
+          "vendor-charts": ["lightweight-charts"],
+          "vendor-supabase": ["@supabase/supabase-js"],
+          "vendor-solana": ["@solana/web3.js"],
         },
       },
     },

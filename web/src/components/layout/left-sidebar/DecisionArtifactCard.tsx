@@ -4,6 +4,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import { useToastStore } from "../../../store/useToastStore";
 import { ArrowRightIcon, ShieldIcon } from "../../ui/Icons";
 import { ROUTES } from "../../../router";
+import { validateAgentPrefill } from "../../../lib/agentPolicy";
 
 interface DecisionArtifactCardProps {
   artifact: DecisionArtifact;
@@ -20,12 +21,21 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
   const showToast = useToastStore((s) => s.showToast);
 
   const handlePrefill = (prefill: TicketPrefill) => {
-    setTicketPrefill(prefill);
-    navigate(`${ROUTES.trade}/${prefill.asset}`);
+    const checked = validateAgentPrefill(prefill);
+    if (!checked.ok) {
+      showToast({
+        variant: "error",
+        title: "Agent Prefill Rejected",
+        message: checked.reason,
+      });
+      return;
+    }
+    setTicketPrefill(checked.prefill);
+    navigate(`${ROUTES.trade}/${checked.prefill.asset}`);
     showToast({
       variant: "success",
       title: "Order Ticket Prefilled",
-      message: `${prefill.side.toUpperCase()} ${prefill.asset} ${prefill.leverage ?? 5}x loaded into ticket (not executed).`,
+      message: `${checked.prefill.side.toUpperCase()} ${checked.prefill.asset} ${checked.prefill.leverage ?? 5}x loaded into ticket (not executed).`,
     });
   };
 

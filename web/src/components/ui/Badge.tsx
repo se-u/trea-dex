@@ -10,7 +10,7 @@ export type BadgeVariant =
   | "red";
 
 const MINT_SKEUOMORPH =
-  "border-gold/35 bg-gradient-to-r from-gold-bg to-gold-bg-end text-gold-ink shadow-[inset_0_1px_1px_rgba(255,225,185,0.22),inset_0_-1px_2px_rgba(0,0,0,0.75)]";
+  "border-[#9945ff]/55 bg-gradient-to-b from-gold-bg-end to-gold-bg text-gold-ink shadow-[inset_0_1px_1px_rgba(216,180,254,0.28),inset_0_-1px_2px_rgba(0,0,0,0.75)]";
 const ROSE_SKEUOMORPH =
   "border-short/35 bg-gradient-to-r from-[#281217] to-[#36181f] text-short shadow-[inset_0_1px_1px_rgba(255,190,200,0.18),inset_0_-1px_2px_rgba(0,0,0,0.75)]";
 
