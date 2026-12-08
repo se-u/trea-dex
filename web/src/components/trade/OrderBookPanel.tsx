@@ -316,7 +316,7 @@ export function OrderBookPanel({
           )}
 
           <div className="mt-1 flex items-center justify-end border-t border-border/50 px-1 pt-1.5">
-            <CoinGeckoAttribution prefix="Orderbook depth provided by" />
+            <CoinGeckoAttribution prefix="Ticker & spread by" />
           </div>
         </div>
       ) : (

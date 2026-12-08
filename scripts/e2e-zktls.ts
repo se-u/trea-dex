@@ -9,12 +9,14 @@ import {
 
 const FIXTURE_PATH = path.resolve(process.cwd(), "scripts/fixtures/reclaim-proof.sample.json");
 
+const FED_FOMC_URL = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm";
+const FED_FOMC_REGEX = "(?<decision>(?:maintain|lower|raise) the target range for the federal funds rate[^<.]+)";
+
 function buildMirrorMockProof(url: string, extractedParameterValues: Record<string, string>): Proof {
   const parameters = JSON.stringify({
     url,
     method: "GET",
-    responseMatches: [{ type: "regex", value: '"usd":(?<solUsd>[0-9.]+)' }],
-    responseRedactions: [{ jsonPath: "$.solana.usd" }],
+    responseMatches: [{ type: "regex", value: FED_FOMC_REGEX }],
   });
   const context = JSON.stringify({
     contextAddress: "0x0000000000000000000000000000000000000000",
@@ -54,13 +56,12 @@ async function runLiveZkFetch(): Promise<Proof> {
     );
   }
 
-  const targetUrl = "https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd";
-  console.log(`[LIVE] Calling zkFetch on ${targetUrl} (consumes 1 slot)...`);
+  console.log(`[LIVE] Calling zkFetch on ${FED_FOMC_URL} (consumes 1 slot)...`);
   const proof = await client.zkFetch(
-    targetUrl,
+    FED_FOMC_URL,
     { method: "GET", useTee: false },
     {
-      responseMatches: [{ type: "regex", value: '"usd":(?<solUsd>[0-9.]+)' }],
+      responseMatches: [{ type: "regex", value: FED_FOMC_REGEX }],
     }
   );
 
@@ -72,13 +73,12 @@ async function runLiveZkFetch(): Promise<Proof> {
 
 async function main() {
   const isLive = process.argv.includes("--live");
-  const targetUrl = "https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd";
 
   const proof: Proof = isLive
     ? await runLiveZkFetch()
-    : fs.existsSync(FIXTURE_PATH)
-      ? (JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8")) as Proof)
-      : buildMirrorMockProof(targetUrl, { solUsd: "145.12" });
+    : buildMirrorMockProof(FED_FOMC_URL, {
+        decision: "maintain the target range for the federal funds rate at 3-3/4 to 4 percent",
+      });
 
   const onchain: OnchainProof = transformForOnchain(proof);
   const sigHex = onchain.signedClaim.signatures[0] || "";

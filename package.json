@@ -13,6 +13,7 @@
     "e2e:outcomes": "npx tsx scripts/e2e-outcomes.ts",
     "e2e:shield": "npx tsx scripts/e2e-shield.ts",
     "e2e:zktls": "npx tsx scripts/e2e-zktls.ts",
+    "e2e:real-case": "npx tsx scripts/e2e-real-case.ts",
     "e2e:vault": "npx tsx scripts/e2e-vault.ts",
     "e2e:all": "pnpm e2e:perps && pnpm e2e:outcomes && pnpm e2e:shield && pnpm e2e:zktls && pnpm e2e:vault",
     "typecheck": "pnpm build:web",

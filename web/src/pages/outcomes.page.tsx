@@ -26,6 +26,8 @@ import { ROUTES } from "../router";
 
 type AssetFilter = "ALL" | "SOL" | "BTC" | "ETH" | "EVENT";
 
+const MARKETS_PAGE_SIZE = 25;
+
 function inferBadgeSymbol(title: string): string {
   const upper = title.toUpperCase();
   if (upper.includes("BTC")) return "btc";
@@ -69,7 +71,8 @@ export function TrySandboxView() {
   const [filterMode, setFilterMode] = useState<"live" | "all">("live");
   const [assetFilter, setAssetFilter] = useState<AssetFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
-  const [viewMode, setViewMode] = useState<"table" | "grid">("table");
+  const [viewMode, setViewMode] = useState<"table" | "grid">("grid");
+  const [page, setPage] = useState(1);
 
   const { data: allMarkets = [], isLoading: marketsLoading } = usePmAmmMarketsQuery(client, {
     refetchInterval: 12_000,
@@ -108,14 +111,57 @@ export function TrySandboxView() {
   }, [tradingKeypair, ownerAddress]);
   const handleMarketCreated = useCallback(() => {}, []);
 
+  const totalPages = Math.max(1, Math.ceil(markets.length / MARKETS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedMarkets = useMemo(
+    () =>
+      markets.slice(
+        (safePage - 1) * MARKETS_PAGE_SIZE,
+        safePage * MARKETS_PAGE_SIZE
+      ),
+    [markets, safePage]
+  );
+
   const marketCards = useMemo(
     () =>
-      markets.slice(0, 24).map((m) => {
+      pagedMarkets.map((m) => {
         const addr = m.publicKey.toBase58();
-        return (
+        const paginationBar =
+    markets.length > MARKETS_PAGE_SIZE ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <span>
+          Showing {(safePage - 1) * MARKETS_PAGE_SIZE + 1}–
+          {Math.min(safePage * MARKETS_PAGE_SIZE, markets.length)} of {markets.length} markets
+        </span>
+        <div className="flex items-center gap-1.5 font-mono">
+          <button
+            type="button"
+            disabled={safePage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Prev
+          </button>
+          <span className="px-2">
+            {safePage} / {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={safePage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  return (
           <OutcomeCard
             key={addr}
             market={m}
+            chainNow={chainNow}
             onSelect={() => navigate(`${ROUTES.outcomes}/${addr}`)}
             onPickOutcome={(outcome) =>
               navigate(`${ROUTES.outcomes}/${addr}`, { state: { side: outcome } })
@@ -123,8 +169,39 @@ export function TrySandboxView() {
           />
         );
       }),
-    [markets, navigate]
+    [pagedMarkets, chainNow, navigate]
   );
+
+  const paginationBar =
+    markets.length > MARKETS_PAGE_SIZE ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <span>
+          Showing {(safePage - 1) * MARKETS_PAGE_SIZE + 1}–
+          {Math.min(safePage * MARKETS_PAGE_SIZE, markets.length)} of {markets.length} markets
+        </span>
+        <div className="flex items-center gap-1.5 font-mono">
+          <button
+            type="button"
+            disabled={safePage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Prev
+          </button>
+          <span className="px-2">
+            {safePage} / {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={safePage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    ) : null;
 
   return (
     <PageContainer>
@@ -137,7 +214,10 @@ export function TrySandboxView() {
             <Tabs
               variant="segmented"
               value={filterMode}
-              onChange={(v) => setFilterMode(v as "live" | "all")}
+              onChange={(v) => {
+                setFilterMode(v as "live" | "all");
+                setPage(1);
+              }}
               items={[
                 { value: "live", label: `Live (${liveMarkets.length})` },
                 { value: "all", label: `All (${allMarkets.length})` },
@@ -197,7 +277,38 @@ export function TrySandboxView() {
                   const addr = pos.market.publicKey.toBase58();
                   const title = decodeMarketName(pos.market.account.name as any, addr.slice(0, 8));
                   const st = marketState(pos.market.account, chainNow);
-                  return (
+                  const paginationBar =
+    markets.length > MARKETS_PAGE_SIZE ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <span>
+          Showing {(safePage - 1) * MARKETS_PAGE_SIZE + 1}–
+          {Math.min(safePage * MARKETS_PAGE_SIZE, markets.length)} of {markets.length} markets
+        </span>
+        <div className="flex items-center gap-1.5 font-mono">
+          <button
+            type="button"
+            disabled={safePage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Prev
+          </button>
+          <span className="px-2">
+            {safePage} / {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={safePage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  return (
                     <tr
                       key={addr}
                       onClick={() => navigate(`${ROUTES.outcomes}/${addr}`)}
@@ -234,6 +345,11 @@ export function TrySandboxView() {
               </tbody>
             </table>
           </div>
+          {paginationBar && (
+            <div className="border-t border-border px-4 py-2.5">
+              {paginationBar}
+            </div>
+          )}
         </div>
       )}
 
@@ -244,7 +360,10 @@ export function TrySandboxView() {
               key={item}
               variant={assetFilter === item ? "warmGold" : "secondary"}
               size="sm"
-              onClick={() => setAssetFilter(item)}
+              onClick={() => {
+                setAssetFilter(item);
+                setPage(1);
+              }}
             >
               {(item === "SOL" || item === "BTC" || item === "ETH") && (
                 <TokenBadge symbol={item.toLowerCase()} size={14} />
@@ -256,7 +375,10 @@ export function TrySandboxView() {
         <input
           type="search"
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setPage(1);
+          }}
           placeholder="Filter by title or PDA..."
           className="h-8 w-full rounded-lg border border-border bg-card px-3 text-xs text-ink placeholder:text-muted focus:border-mint/60 focus:outline-none sm:w-64"
         />
@@ -310,7 +432,14 @@ export function TrySandboxView() {
                 Create Market
               </Button>
               {filterMode === "live" && allMarkets.length > 0 && (
-                <Button variant="secondary" size="sm" onClick={() => setFilterMode("all")}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setFilterMode("all");
+                    setPage(1);
+                  }}
+                >
                   Show All ({allMarkets.length})
                 </Button>
               )}
@@ -318,8 +447,15 @@ export function TrySandboxView() {
           }
         />
       ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {marketCards}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {marketCards}
+          </div>
+          {paginationBar && (
+            <div className="rounded-xl border border-border bg-card px-4 py-2.5">
+              {paginationBar}
+            </div>
+          )}
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -335,7 +471,7 @@ export function TrySandboxView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {markets.map((m) => {
+                {pagedMarkets.map((m) => {
                   const addr = m.publicKey.toBase58();
                   const st = marketState(m.account, chainNow);
                   const title = decodeMarketName(m.account.name as any, addr.slice(0, 8));
@@ -345,7 +481,38 @@ export function TrySandboxView() {
                   const depthUsd = ((st.x + st.y) / 1_000_000) * 0.5;
                   const expiryLabel = formatExpiry(st.resolved, st.expired, st.secondsLeft);
 
-                  return (
+                  const paginationBar =
+    markets.length > MARKETS_PAGE_SIZE ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <span>
+          Showing {(safePage - 1) * MARKETS_PAGE_SIZE + 1}–
+          {Math.min(safePage * MARKETS_PAGE_SIZE, markets.length)} of {markets.length} markets
+        </span>
+        <div className="flex items-center gap-1.5 font-mono">
+          <button
+            type="button"
+            disabled={safePage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Prev
+          </button>
+          <span className="px-2">
+            {safePage} / {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={safePage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="rounded border border-border px-2 py-1 text-ink disabled:opacity-40 hover:bg-hover/40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  return (
                     <tr
                       key={addr}
                       onClick={() => navigate(`${ROUTES.outcomes}/${addr}`)}
@@ -424,6 +591,11 @@ export function TrySandboxView() {
               </tbody>
             </table>
           </div>
+          {paginationBar && (
+            <div className="border-t border-border px-4 py-2.5">
+              {paginationBar}
+            </div>
+          )}
         </div>
       )}
 

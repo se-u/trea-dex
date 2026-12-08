@@ -201,6 +201,17 @@ export interface CreditPurchaseRecord {
   createdAt: string;
 }
 
+export interface WeeklyTokenUsage {
+  tokensUsed: number;
+  tokenLimit: number;
+  remainingTokens: number;
+  lastRequestTokens?: number;
+  weekStart: string;
+  provider?: string;
+  model?: string;
+  limitReached: boolean;
+}
+
 export interface AiCreditBalance {
   ownerAddress: string;
   credits: number;

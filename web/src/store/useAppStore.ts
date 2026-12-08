@@ -11,6 +11,7 @@ import {
   StrategyPreview,
   TicketPrefill,
   WalletBalance,
+  WeeklyTokenUsage,
 } from "../types";
 
 export interface AppStoreState {
@@ -24,6 +25,8 @@ export interface AppStoreState {
   onChainPermit: OnChainPermitInfo | null;
   creditBalance: AiCreditBalance | null;
   creditLoading: boolean;
+  tokenUsage: WeeklyTokenUsage | null;
+  tokenUsageLoading: boolean;
   selectedModel: string;
   loadingAgents: boolean;
   treasolAgents: AgentItem[];
@@ -58,6 +61,8 @@ export interface AppStoreState {
   ) => void;
   setCreditBalance: (creditBalance: AiCreditBalance | null) => void;
   setCreditLoading: (creditLoading: boolean) => void;
+  setTokenUsage: (tokenUsage: WeeklyTokenUsage | null) => void;
+  setTokenUsageLoading: (tokenUsageLoading: boolean) => void;
   setSelectedModel: (selectedModel: string) => void;
   setLoadingAgents: (loadingAgents: boolean) => void;
   setTreasolAgents: (
@@ -101,6 +106,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
   onChainPermit: null,
   creditBalance: null,
   creditLoading: false,
+  tokenUsage: null,
+  tokenUsageLoading: false,
   selectedModel: "gpt-oss-120b",
   loadingAgents: true,
   treasolAgents: [],
@@ -137,6 +144,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
     })),
   setCreditBalance: (creditBalance) => set({ creditBalance }),
   setCreditLoading: (creditLoading) => set({ creditLoading }),
+  setTokenUsage: (tokenUsage) => set({ tokenUsage }),
+  setTokenUsageLoading: (tokenUsageLoading) => set({ tokenUsageLoading }),
   setSelectedModel: (selectedModel) => set({ selectedModel }),
   setTradeBottomTab: (tradeBottomTab) => {
     try {

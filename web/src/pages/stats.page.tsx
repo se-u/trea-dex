@@ -557,7 +557,7 @@ export const StatsView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border pt-2.5">
               <CoinGeckoAttribution prefix="OHLCV & Spot Anchor provided by" className="whitespace-nowrap" />
               <span className="text-[11px] font-mono text-muted">
-                Wick Risk triggers when |Basis| ≥ 0.35% or est. liq enters OHLCV swing
+                Basis alert highlights in amber when |Basis| ≥ 0.35%
               </span>
             </div>
           </Card>

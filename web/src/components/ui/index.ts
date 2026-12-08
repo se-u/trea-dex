@@ -5,6 +5,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from ".
 export { Card, TokenBadgeCard, type CardProps, type CardVariant, type TokenBadgeCardProps } from "./Card";
 export { ChipGroup, type ChipGroupProps, type ChipGroupSize, type ChipOption } from "./ChipGroup";
 export { CoinGeckoAttribution } from "./CoinGeckoAttribution";
+export { ConnectWalletPrompt } from "./ConnectWalletPrompt";
 export { Drawer, type DrawerProps, type DrawerSide } from "./Drawer";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export { IconButton, type IconButtonProps, type IconButtonSize, type IconButtonVariant } from "./IconButton";

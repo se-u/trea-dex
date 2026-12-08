@@ -19,7 +19,7 @@ export function SidebarShortcutsBar({
         onClick={onWhatCanDoClick}
       >
         <SparklesIcon size={12} />
-        <span>What can Treasol do?</span>
+        <span>What can Trea do?</span>
       </button>
       {shortcuts.slice(0, 4).map((sc) => (
         <button

@@ -54,7 +54,7 @@ import {
   type TokenChartCandle,
 } from "../components/trade/TokenTradingChart";
 import { OutcomeTradeCard } from "../components/outcomes/OutcomeTradeCard";
-import { OutcomeProbabilityChart } from "../components/outcomes/OutcomeProbabilityChart";
+import { OutcomeLiveChartPanel } from "../components/outcomes/OutcomeLiveChartPanel";
 import {
   AccountMarginSidebar,
   OrderBookPanel,
@@ -1277,14 +1277,20 @@ export function TokenDetailView({
        <div className="flex-1 min-h-[360px] overflow-hidden rounded-xl border border-border bg-card">
         {activeOutcomeMarket && activeOutcomeState ? (
           <div className="p-3">
-            <OutcomeProbabilityChart
+            <OutcomeLiveChartPanel
+              connection={connection}
+              marketAddress={activeOutcomeMarket.publicKey.toBase58()}
               title={activeOutcomeTitle}
+              endTs={activeOutcomeMarket.account.endTs.toNumber()}
+              resolved={activeOutcomeState.resolved}
+              winner={activeOutcomeState.winner}
               yesPct={Math.round((activeOutcomeState.x / Math.max(activeOutcomeState.x + activeOutcomeState.y, 1)) * 100)}
               noPct={Math.round((activeOutcomeState.y / Math.max(activeOutcomeState.x + activeOutcomeState.y, 1)) * 100)}
               volumeUsd={Number(((activeOutcomeState.x + activeOutcomeState.y) / 1_000_000).toFixed(2))}
               openInterestUsd={Number(((activeOutcomeState.x + activeOutcomeState.y) / 2_000_000).toFixed(2))}
               selectedSide={outcomeSide}
               onSelectSide={setOutcomeSide}
+              rule={marketRulesMap.get(activeOutcomeMarket.publicKey.toBase58()) ?? null}
             />
           </div>
         ) : (
@@ -1577,6 +1583,7 @@ export function TokenDetailView({
         hedgeIsLiquidationGuard={isSelectedLiquidationGuard}
         liquidationGuardMarkets={liquidationGuardMarkets}
         eventCatalystMarkets={eventCatalystMarkets}
+        chainNow={onChainNowSec}
         selectedBookPrice={selectedBookPrice}
         onSelectHedgeMarket={(key, pickedSide) => {
           setHedgeManualPick(true);

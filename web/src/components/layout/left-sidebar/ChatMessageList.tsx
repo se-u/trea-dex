@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ThinkingOrb } from "thinking-orbs";
-import { ChevronDownIcon, CheckIcon, PlayIcon } from "../../ui/Icons";
-import { ChatMessage, StrategyPreview } from "../../../types";
+import { ChevronDownIcon, CheckIcon, PlayIcon, TokenBadge, TextWithArrows } from "../../ui/Icons";
+import { ChatMessage, PromptShortcut, StrategyPreview } from "../../../types";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { DecisionArtifactCard } from "./DecisionArtifactCard";
 
 interface ChatMessageListProps {
   messages: ChatMessage[];
   loading: boolean;
+  shortcuts?: PromptShortcut[];
+  onSelectShortcut?: (shortcut: PromptShortcut) => void;
   onDeployStrategy?: (strategy: StrategyPreview) => void;
   onOpenStrategyDrawer?: (
     strategy: StrategyPreview,
@@ -19,6 +21,8 @@ interface ChatMessageListProps {
 export function ChatMessageList({
   messages,
   loading,
+  shortcuts = [],
+  onSelectShortcut,
   onDeployStrategy,
   onOpenStrategyDrawer,
 }: ChatMessageListProps) {
@@ -112,6 +116,27 @@ export function ChatMessageList({
                 {msg.timestamp}
               </span>
             </div>
+
+            {msg.sender === "treasol" && msg.id.startsWith("welcome-") && shortcuts.length > 0 && onSelectShortcut && (
+              <div className="flex flex-wrap items-center gap-1.5 max-w-[95%] pt-0.5">
+                {shortcuts.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-card border border-border text-[11px] font-medium text-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer whitespace-nowrap"
+                    onClick={() => onSelectShortcut(sc)}
+                    title={sc.prompt}
+                  >
+                    <span className="inline-flex items-center justify-center shrink-0">
+                      <TokenBadge symbol={sc.iconType} />
+                    </span>
+                    <span>
+                      <TextWithArrows text={sc.label} />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {msg.sender === "treasol" && msg.artifact && (
               <DecisionArtifactCard artifact={msg.artifact} />

@@ -21,6 +21,7 @@ function reclaimVerifyPlugin(): Plugin {
               orgId: mod.RECLAIM_ORG_ID,
               programId: mod.TREA_HEDGE_PROGRAM_ID,
               liveConfigured: creds.liveConfigured,
+              defaultMode: creds.defaultMode,
             })
           );
         } catch (err: any) {

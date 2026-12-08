@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import type { WeeklyTokenUsage } from "../types";
 import type { OrderHistoryItem } from "../components/trade/PerpOrderHistoryCard";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -134,5 +135,29 @@ export async function saveUserFavorites(walletAddress: string, symbols: string[]
     });
   } catch {
     // Non-blocking favorites sync
+  }
+}
+
+export const WEEKLY_AI_TOKEN_LIMIT = 100_000;
+
+export async function fetchWeeklyTokenUsage(walletAddress: string): Promise<WeeklyTokenUsage | null> {
+  if (!supabase || !walletAddress) return null;
+  try {
+    const { data, error } = await supabase.rpc("get_weekly_ai_token_usage", {
+      p_wallet: walletAddress,
+    });
+    if (error) return null;
+    const row = Array.isArray(data) ? data[0] : data;
+    const tokensUsed = Number(row?.tokens_used || 0);
+    const weekStart = row?.week_start ? String(row.week_start) : new Date().toISOString().slice(0, 10);
+    return {
+      tokensUsed,
+      tokenLimit: WEEKLY_AI_TOKEN_LIMIT,
+      remainingTokens: Math.max(0, WEEKLY_AI_TOKEN_LIMIT - tokensUsed),
+      weekStart,
+      limitReached: tokensUsed >= WEEKLY_AI_TOKEN_LIMIT,
+    };
+  } catch {
+    return null;
   }
 }

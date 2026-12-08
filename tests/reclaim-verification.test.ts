@@ -13,6 +13,7 @@ import {
   verifyWithReclaim,
 } from "../scripts/reclaim-service";
 import {
+  buildCreateEventMarketTx,
   buildResolveWithZkTlsTx,
   deriveMarketRulePda,
   deriveResolverAuthorityPda,
@@ -106,5 +107,54 @@ describe("Reclaim Protocol zkTLS MVP integration", () => {
     expect(Buffer.from(ix.data.subarray(40, 104)).equals(proofSignature)).toBe(true);
     expect(ix.data.readUInt32LE(104)).toBe(proofPayload.length);
     expect(ix.data[ix.data.length - 1]).toBe(1);
+  });
+
+  it("binds Federal Reserve FOMC statement URL + simple-text regex into create_event_market and resolve_with_zktls", async () => {
+    const sourceUrl = "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm";
+    const question = "Fed maintains target range at 3-3/4 to 4%?";
+    const simpleKeyword = "maintain the target range";
+    const escaped = simpleKeyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const compiledRegex = `(?<match>${escaped})`;
+    const conditionText = `${question}|regex:${compiledRegex}`;
+    const expectedHash = crypto
+      .createHash("sha256")
+      .update(`${sourceUrl}|${conditionText}`)
+      .digest();
+
+    const fakeConnection = {
+      getLatestBlockhash: async () => ({
+        blockhash: "11111111111111111111111111111111",
+        lastValidBlockHeight: 1,
+      }),
+    } as unknown as Connection;
+
+    const payer = Keypair.generate().publicKey;
+    const collateralMint = Keypair.generate().publicKey;
+    const created = await buildCreateEventMarketTx({
+      connection: fakeConnection,
+      payer,
+      collateralMint,
+      marketId: 987654,
+      expiry: Math.floor(Date.now() / 1000) + 7200,
+      name: question.slice(0, 64),
+      initialPriceBps: 5000,
+      sourceUrl,
+      conditionText,
+      eventYesOnMatch: true,
+      initialLiquidityUsdc: 100,
+    });
+
+    const createIx = created.tx.instructions[0];
+    expect(createIx.programId.toBase58()).toBe(PERP_PM_RESOLVER_PROGRAM_ID);
+    expect(createIx.data.includes(expectedHash)).toBe(true);
+
+    const proof = await verifyWithReclaim({
+      sourceUrl,
+      conditionHashHex: expectedHash.toString("hex"),
+      regexPattern: compiledRegex,
+      mode: "mock",
+    });
+    expect(proof.ok).toBe(true);
+    expect(proof.claimInfoHashHex).toBe(expectedHash.toString("hex"));
   });
 });

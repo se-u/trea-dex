@@ -2,7 +2,8 @@ import { useNavigate } from "react-router-dom";
 import { DecisionArtifact, TicketPrefill } from "../../../types";
 import { useAppStore } from "../../../store/useAppStore";
 import { useToastStore } from "../../../store/useToastStore";
-import { ArrowRightIcon, ShieldIcon } from "../../ui/Icons";
+import { Button } from "../../ui";
+import { ArrowRightIcon, ShieldIcon, TokenBadge } from "../../ui/Icons";
 import { ROUTES } from "../../../router";
 import { validateAgentPrefill } from "../../../lib/agentPolicy";
 
@@ -40,8 +41,8 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
   };
 
   return (
-    <div className="w-full max-w-[95%] rounded-xl border border-border bg-card p-3 text-xs text-ink space-y-2.5">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
+    <div className="w-full max-w-[95%] rounded-xl border border-border-hover bg-card p-3 text-xs text-ink space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_4px_16px_rgba(0,0,0,0.35)]">
+      <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-mint shrink-0">
             <ShieldIcon size={13} />
@@ -100,13 +101,17 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
 
       {artifact.type === "hedge_payoff" && (
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-muted">
-            <span>
-              Margin: <span className="font-mono text-ink">${artifact.collateralUsdc}</span> ·{" "}
-              {artifact.leverage}x
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+            <span className="inline-flex items-center gap-1">
+              <span>Margin:</span>
+              <TokenBadge symbol="usdt" size={14} />
+              <span className="font-mono text-ink">{artifact.collateralUsdc} USDT</span>
+              <span>· {artifact.leverage}x</span>
             </span>
-            <span>
-              Shield: <span className="font-mono text-mint">${artifact.hedgeStakeMusdc} mUSDC</span>
+            <span className="inline-flex items-center gap-1">
+              <span>Shield:</span>
+              <TokenBadge symbol="usdc" size={14} />
+              <span className="font-mono text-mint">{artifact.hedgeStakeMusdc} USDC</span>
             </span>
           </div>
           <div className="space-y-1.5">
@@ -122,7 +127,7 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
               const hedgedPct = Math.min(100, Math.round((Math.abs(sc.hedgedPnlUsd) / maxAbs) * 100));
 
               return (
-                <div key={sc.label} className="rounded-lg border border-border/70 bg-panel/60 p-2 space-y-1">
+                <div key={sc.label} className="rounded-lg border border-border bg-surface/80 p-2 space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-ink">{sc.label}</span>
                     <span className="font-mono text-muted">
@@ -171,7 +176,7 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
             artifact.markets.map((m) => (
               <div
                 key={m.pubkey}
-                className="rounded-lg border border-border/70 bg-panel/60 p-2 space-y-1"
+                className="rounded-lg border border-border bg-surface/80 p-2 space-y-1"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-[11px] text-ink truncate">{m.name}</span>
@@ -203,7 +208,7 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
             artifact.events.map((ev) => (
               <div
                 key={ev.pubkey}
-                className="rounded-lg border border-border/70 bg-panel/60 p-2 space-y-1"
+                className="rounded-lg border border-border bg-surface/80 p-2 space-y-1"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-[11px] text-ink truncate">{ev.name}</span>
@@ -222,14 +227,15 @@ export function DecisionArtifactCard({ artifact }: DecisionArtifactCardProps) {
       )}
 
       {artifact.prefill && (
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="sm"
           onClick={() => handlePrefill(artifact.prefill!)}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-mint/40 bg-mint/15 text-[11px] font-semibold text-mint hover:bg-mint/25 transition-colors cursor-pointer"
+          className="w-full"
         >
           <span>Prefill Order Ticket</span>
           <ArrowRightIcon size={12} />
-        </button>
+        </Button>
       )}
     </div>
   );

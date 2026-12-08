@@ -1,5 +1,6 @@
 import { API_BASE } from "../config";
 import type { ExecutionMode } from "../types";
+import { runDeterministicCopilot, type CopilotOnChainContext } from "./copilot";
 
 async function postJson<T = any>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -95,40 +96,67 @@ export async function sendChatMessage(body: {
   executionMode: ExecutionMode;
   onChainContext?: Record<string, unknown>;
 }): Promise<{ status: number; ok: boolean; data: any }> {
+  const ctx = (body.onChainContext ?? {}) as CopilotOnChainContext;
+
+  if (body.model === "deterministic-mcp") {
+    return { status: 200, ok: true, data: runDeterministicCopilot(body.message, ctx) };
+  }
+
   const supabaseUrl = (import.meta.env?.VITE_SUPABASE_URL as string | undefined)?.replace(/\/+$/, "");
   const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined;
 
   if (supabaseUrl) {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (supabaseAnonKey) {
-      headers.apikey = supabaseAnonKey;
-      headers.Authorization = `Bearer ${supabaseAnonKey}`;
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (supabaseAnonKey) {
+        headers.apikey = supabaseAnonKey;
+        headers.Authorization = `Bearer ${supabaseAnonKey}`;
+      }
+      const res = await fetch(`${supabaseUrl}/functions/v1/market-agent`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          mode: "chat",
+          message: body.message,
+          history: body.history,
+          walletAddress: body.walletAddress,
+          tradingAddress: body.tradingAddress,
+          model: body.model,
+          executionMode: body.executionMode,
+          onChainContext: body.onChainContext,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 402 || res.status === 429) {
+        return { status: res.status, ok: false, data };
+      }
+      if (res.ok && data?.reply) {
+        return { status: res.status, ok: true, data };
+      }
+    } catch {
+      // Fall through to deterministic local Copilot when edge function is unreachable.
     }
-    const res = await fetch(`${supabaseUrl}/functions/v1/market-agent`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        mode: "chat",
-        message: body.message,
-        history: body.history,
-        walletAddress: body.walletAddress,
-        tradingAddress: body.tradingAddress,
-        model: body.model,
-        executionMode: body.executionMode,
-        onChainContext: body.onChainContext,
-      }),
-    });
-    const data = await res.json().catch(() => null);
-    return { status: res.status, ok: res.ok, data };
+    return { status: 200, ok: true, data: runDeterministicCopilot(body.message, ctx) };
   }
 
-  const res = await fetch(`${API_BASE}/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => null);
-  return { status: res.status, ok: res.ok, data };
+  try {
+    const res = await fetch(`${API_BASE}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 402 || res.status === 429) {
+      return { status: res.status, ok: false, data };
+    }
+    if (res.ok && data?.reply) {
+      return { status: res.status, ok: true, data };
+    }
+  } catch {
+    // Fall through to deterministic local Copilot when local backend is not running.
+  }
+
+  return { status: 200, ok: true, data: runDeterministicCopilot(body.message, ctx) };
 }
 
 export async function confirmStrategy(body: Record<string, unknown>): Promise<any> {

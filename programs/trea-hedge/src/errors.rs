@@ -40,6 +40,8 @@ pub enum ResolverError {
     InvalidSourceUrl,
     #[msg("Invalid or empty zkTLS Reclaim proof payload")]
     InvalidZkTlsProof,
+    #[msg("Dispute grace period (24h post-expiry) has not elapsed yet")]
+    GracePeriodNotElapsed,
     #[msg("Vault is currently paused")]
     VaultPaused,
     #[msg("Invalid vault configuration parameter")]

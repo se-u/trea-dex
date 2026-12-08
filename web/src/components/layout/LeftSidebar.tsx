@@ -1,27 +1,27 @@
-import { RefObject, useRef, useState } from "react";
+import { RefObject, useState } from "react";
 import {
   SidebarHeader,
   ChatHistoryDrawer,
   SidebarShortcutsBar,
   ChatMessageList,
-  CreditsTopUpPopover,
   ChatComposer,
 } from "./left-sidebar";
 import {
-  AiCreditBalance,
-  CreditPurchaseRecord,
   PromptShortcut,
   StrategyPreview,
   ChatMessage,
   ChatSession,
   ExecutionMode,
   PendingTradeAction,
-  SplBalances,
+  WeeklyTokenUsage,
 } from "../../types";
 import { PanelImperativeHandle } from "react-resizable-panels";
+import { ConnectWalletPrompt } from "../ui";
+import { useTradingSessionGate } from "../../hooks/useTradingSessionGate";
 
 export interface LeftSidebarProps {
-  leftSidebarPanelRef: RefObject<PanelImperativeHandle | null>
+  leftSidebarPanelRef: RefObject<PanelImperativeHandle | null>;
+  walletConnected?: boolean;
   shortcuts: PromptShortcut[];
   currentPrompt: string;
   onPromptChange: (val: string) => void;
@@ -47,16 +47,8 @@ export interface LeftSidebarProps {
   onChangeExecutionMode?: (mode: ExecutionMode) => void;
   selectedModel?: string;
   onSelectModel?: (model: string) => void;
-  creditBalance?: AiCreditBalance | null;
-  creditLoading?: boolean;
-  agentSolBalance?: number;
-  agentSplBalances?: SplBalances | null;
-  canUseMainWallet?: boolean;
-  onPurchaseCredits?: (
-    credits: number,
-    paymentSource: "agent_wallet" | "main_wallet",
-    paymentAsset?: "SOL" | "USDC" | "dUSDC"
-  ) => Promise<{ purchase: CreditPurchaseRecord; credits: AiCreditBalance }>;
+  tokenUsage?: WeeklyTokenUsage | null;
+  tokenUsageLoading?: boolean;
   sessions?: ChatSession[];
   activeSessionId?: string;
   onSelectSession?: (sessionId: string) => void;
@@ -68,6 +60,7 @@ export interface LeftSidebarProps {
 
 function LeftSidebarBase({
   leftSidebarPanelRef,
+  walletConnected = false,
   shortcuts,
   currentPrompt,
   onPromptChange,
@@ -88,12 +81,8 @@ function LeftSidebarBase({
   onChangeExecutionMode,
   selectedModel = "gpt-oss-120b",
   onSelectModel,
-  creditBalance = null,
-  creditLoading = false,
-  agentSolBalance = 0,
-  agentSplBalances = null,
-  canUseMainWallet = false,
-  onPurchaseCredits,
+  tokenUsage = null,
+  tokenUsageLoading = false,
   sessions = [],
   activeSessionId,
   onSelectSession,
@@ -102,9 +91,8 @@ function LeftSidebarBase({
   onToggleArchiveSession,
   onDeleteSession,
 }: LeftSidebarProps) {
-  const creditDockRef = useRef<HTMLDivElement>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [creditsModalOpen, setCreditsModalOpen] = useState(false);
+  const { openConnectWallet } = useTradingSessionGate();
 
   const handleSend = () => {
     const trimmed = currentPrompt.trim();
@@ -153,48 +141,45 @@ function LeftSidebarBase({
         />
       )}
 
-      <SidebarShortcutsBar
-        shortcuts={shortcuts}
-        onWhatCanDoClick={onWhatCanDoClick}
-        onSelectShortcut={onSelectShortcut}
-      />
+      {!walletConnected ? (
+        <div className="flex-1 min-h-0 flex items-center justify-center px-4">
+          <ConnectWalletPrompt onConnectWallet={openConnectWallet} className="py-8" />
+        </div>
+      ) : (
+        <>
+          <SidebarShortcutsBar
+            shortcuts={shortcuts}
+            onWhatCanDoClick={onWhatCanDoClick}
+            onSelectShortcut={onSelectShortcut}
+          />
 
-      <ChatMessageList
-        messages={messages}
-        loading={loading}
-        onDeployStrategy={onDeployStrategy}
-        onOpenStrategyDrawer={onOpenStrategyDrawer}
-      />
+          <ChatMessageList
+            messages={messages}
+            loading={loading}
+            shortcuts={shortcuts}
+            onSelectShortcut={onSelectShortcut}
+            onDeployStrategy={onDeployStrategy}
+            onOpenStrategyDrawer={onOpenStrategyDrawer}
+          />
 
-      <div className="relative p-3 border-t border-border shrink-0" ref={creditDockRef}>
-        <CreditsTopUpPopover
-          open={creditsModalOpen}
-          onClose={() => setCreditsModalOpen(false)}
-          containerRef={creditDockRef}
-          creditBalance={creditBalance}
-          agentSolBalance={agentSolBalance}
-          agentSplBalances={agentSplBalances}
-          canUseMainWallet={canUseMainWallet}
-          onPurchaseCredits={onPurchaseCredits}
-        />
-
-        <ChatComposer
-          currentPrompt={currentPrompt}
-          onPromptChange={onPromptChange}
-          onSend={handleSend}
-          loading={loading}
-          selectedModel={selectedModel}
-          onSelectModel={onSelectModel}
-          executionMode={executionMode}
-          onChangeExecutionMode={onChangeExecutionMode}
-          creditsModalOpen={creditsModalOpen}
-          onToggleCreditsModal={() => setCreditsModalOpen((prev) => !prev)}
-          creditBalance={creditBalance}
-          creditLoading={creditLoading}
-          showClearChat={messages.length > 1}
-          onClearChat={onClearChat}
-        />
-      </div>
+          <div className="relative p-3 border-t border-border shrink-0">
+            <ChatComposer
+              currentPrompt={currentPrompt}
+              onPromptChange={onPromptChange}
+              onSend={handleSend}
+              loading={loading}
+              selectedModel={selectedModel}
+              onSelectModel={onSelectModel}
+              executionMode={executionMode}
+              onChangeExecutionMode={onChangeExecutionMode}
+              tokenUsage={tokenUsage}
+              tokenUsageLoading={tokenUsageLoading}
+              showClearChat={messages.length > 1}
+              onClearChat={onClearChat}
+            />
+          </div>
+        </>
+      )}
     </aside>
   );
 }
@@ -204,6 +189,5 @@ export const LeftSidebar = Object.assign(LeftSidebarBase, {
   HistoryDrawer: ChatHistoryDrawer,
   ShortcutsBar: SidebarShortcutsBar,
   MessageList: ChatMessageList,
-  CreditsPopover: CreditsTopUpPopover,
   Composer: ChatComposer,
 });

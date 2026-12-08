@@ -60,12 +60,16 @@ export function loadReclaimCredentials(rootDir = process.cwd()): {
   const orgToken = process.env.RECLAIM_ORG_TOKEN || envMap.RECLAIM_ORG_TOKEN || undefined;
   const appId = process.env.RECLAIM_APP_ID || envMap.RECLAIM_APP_ID || undefined;
   const appSecret = process.env.RECLAIM_APP_SECRET || envMap.RECLAIM_APP_SECRET || undefined;
+  const liveConfigured = Boolean(orgToken || (appId && appSecret));
+  const envZktlsMode = (process.env.ZKTLS_MODE || envMap.ZKTLS_MODE || "").trim().toLowerCase();
+  const defaultMode: "live" | "mock" = envZktlsMode === "live" && liveConfigured ? "live" : "mock";
 
   return {
     orgToken,
     appId,
     appSecret,
-    liveConfigured: Boolean(orgToken || (appId && appSecret)),
+    liveConfigured,
+    defaultMode,
   };
 }
 
@@ -130,11 +134,11 @@ export async function verifyWithReclaim(req: ReclaimVerifyRequest): Promise<Recl
     conditionText: req.conditionText,
   });
 
-  const mode = req.mode === "live" ? "live" : "mock";
+  const creds = loadReclaimCredentials(req.rootDir);
+  const mode = req.mode ? (req.mode === "live" ? "live" : "mock") : creds.defaultMode;
   let proof: Proof;
 
   if (mode === "live") {
-    const creds = loadReclaimCredentials(req.rootDir);
     if (!creds.liveConfigured) {
       throw new Error("RECLAIM_ORG_TOKEN or RECLAIM_APP_ID + RECLAIM_APP_SECRET not configured in .env");
     }

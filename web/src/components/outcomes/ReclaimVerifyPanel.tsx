@@ -72,8 +72,10 @@ export function ReclaimVerifyPanel({
   const showToast = useToastStore((s) => s.showToast);
   const { gateState, openConnectWallet, openEstablishModal } = useTradingSessionGate();
 
-  const [mode, setMode] = useState<"mock" | "live">("mock");
-  const [liveConfigured, setLiveConfigured] = useState(false);
+  const envDefaultLive =
+    String((import.meta as any).env?.VITE_ZKTLS_MODE || "").toLowerCase() === "live";
+  const [mode, setMode] = useState<"mock" | "live">(envDefaultLive ? "live" : "mock");
+  const [liveConfigured, setLiveConfigured] = useState(envDefaultLive);
   const [conditionMatched, setConditionMatched] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -87,8 +89,12 @@ export function ReclaimVerifyPanel({
     fetch("/api/reclaim/config")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data && typeof data.liveConfigured === "boolean") {
+        if (!active || !data) return;
+        if (typeof data.liveConfigured === "boolean") {
           setLiveConfigured(data.liveConfigured);
+        }
+        if (data.defaultMode === "live" && data.liveConfigured) {
+          setMode("live");
         }
       })
       .catch(() => {});

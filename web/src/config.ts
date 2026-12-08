@@ -28,17 +28,17 @@ export interface RpcPreset {
 
 export const RPC_PRESETS: RpcPreset[] = [
   {
-    id: "localnet",
-    label: "Surfpool Local",
-    rpcUrl: "http://127.0.0.1:8899",
-    wsUrl: "ws://127.0.0.1:8900",
-  },
-  {
     id: "trea-demo",
     label: "Trea Surfpool Demo",
     rpcUrl: "https://rpc.fokas.id",
     wsUrl: "wss://rpc.fokas.id",
   },
+  {
+    id: "localnet",
+    label: "Surfpool Local",
+    rpcUrl: "http://127.0.0.1:8899",
+    wsUrl: "ws://127.0.0.1:8900",
+  }
 ];
 
 export const SURFPOOL_PRESET_IDS = new Set(["localnet", "trea-demo"]);

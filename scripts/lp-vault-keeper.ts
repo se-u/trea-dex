@@ -14,6 +14,7 @@ import * as os from "os";
 import * as path from "path";
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { PmAmmClient, deriveLpPosition } from "@pm-amm/sdk";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, sendAndConfirmTransaction } from "@solana/web3.js";
 import {
   PM_AMM_COLLATERAL_MINT as DEFAULT_PM_AMM_COLLATERAL_MINT,
@@ -88,49 +89,130 @@ async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmC
     return;
   }
 
-  const [nowSec, rulesMap, allocations] = await Promise.all([
+  let [nowSec, rulesMap, allocations] = await Promise.all([
     fetchOnChainClockSeconds(connection),
     fetchMarketRulesMap(connection),
     fetchAllVaultAllocations(connection, vault.publicKey),
   ]);
 
-  const allocByMarket = new Map(allocations.map((a) => [a.market.toBase58(), a]));
+  let allocByMarket = new Map(allocations.map((a) => [a.market.toBase58(), a]));
   const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
+  const lpSignerPda = deriveVaultLpSignerPda(vault.publicKey);
+  const readRawAta = async (mintPk: PublicKey): Promise<bigint> => {
+    try {
+      const ata = getAssociatedTokenAddressSync(mintPk, lpSignerPda, true);
+      const bal = await connection.getTokenAccountBalance(ata, "confirmed");
+      return BigInt(bal.value.amount ?? "0");
+    } catch {
+      return 0n;
+    }
+  };
 
-  // 1. Deallocate resolved or near-expiry allocations
+  // 1. Deallocate resolved, expired, or near-expiry allocations (withdraw shares -> redeem/claim USDC)
+  let didDeallocate = false;
   for (const alloc of allocations) {
     if (!alloc.active) continue;
     const rule = rulesMap.get(alloc.market.toBase58());
     if (!rule) continue;
     const secsLeft = rule.expiry - nowSec;
-    if (rule.resolved || secsLeft <= vault.minSecondsToExpiry) {
-      const lpSignerPda = deriveVaultLpSignerPda(vault.publicKey);
-      const lpPda = deriveLpPosition(pmProgramId, alloc.market, lpSignerPda);
-      const lp = await pmClient.accounts.lpPosition.fetchNullable(lpPda).catch(() => null);
-      const sharesToBurn = lp ? BigInt(lp.shares.toString()) : 0n;
-      const mkt = await pmClient.fetchMarket(alloc.market).catch(() => null);
-      const redeemAmt = mkt ? BigInt(Math.floor(Number(alloc.principalUsdcRaw) * 0.5)) : 0n;
-      if (sharesToBurn === 0n && redeemAmt === 0n) continue;
+    if (!rule.resolved && secsLeft > vault.minSecondsToExpiry) continue;
 
+    const isEnded = rule.resolved || secsLeft <= 0;
+    if (!isEnded && alloc.lastActionTs > 0 && nowSec - alloc.lastActionTs < vault.allocCooldownSecs) {
+      continue;
+    }
+
+    const lpPda = deriveLpPosition(pmProgramId, alloc.market, lpSignerPda);
+    const [lp, mkt] = await Promise.all([
+      pmClient.accounts.lpPosition.fetchNullable(lpPda).catch(() => null),
+      pmClient.fetchMarket(alloc.market).catch(() => null),
+    ]);
+    const isResolved = rule.resolved || Boolean(mkt?.resolved);
+    const sharesToBurn = !isResolved && lp ? BigInt(lp.shares.toString()) : 0n;
+    let withdrewThisTick = false;
+
+    if (sharesToBurn > 0n) {
       try {
-        const tx = await buildDeallocateFromMarketTx({
+        const withdrawTx = await buildDeallocateFromMarketTx({
           vaultId: VAULT_ID,
           caller: keeper.publicKey,
           market: alloc.market,
           sharesToBurn,
-          redeemAmountRaw: redeemAmt,
-          isClaimWinnings: rule.resolved,
+          redeemAmountRaw: 0n,
+          isClaimWinnings: false,
           collateralMint,
         });
-        const sig = await sendAndConfirmTransaction(connection, tx, [keeper]);
-        console.log(`[lp-keeper] Deallocated ${alloc.market.toBase58().slice(0, 8)} (${sig})`);
+        const sig = await sendAndConfirmTransaction(connection, withdrawTx, [keeper]);
+        didDeallocate = true;
+        withdrewThisTick = true;
+        console.log(
+          `[lp-keeper] Withdrew ${sharesToBurn.toString()} LP shares from ${alloc.market.toBase58().slice(0, 8)} (${sig})`
+        );
       } catch (err: any) {
-        console.warn(`[lp-keeper] Deallocate failed for ${alloc.market.toBase58()}:`, err?.message);
+        console.warn(`[lp-keeper] Withdraw shares failed for ${alloc.market.toBase58()}:`, err?.message);
+        continue;
+      }
+    }
+
+    // On-chain deallocate_from_market updates alloc.last_action_ts when !is_ended;
+    // wait for cooldown (or expiry) before sending the follow-up redeem tx.
+    if (withdrewThisTick && !isEnded && vault.allocCooldownSecs > 0) {
+      continue;
+    }
+
+    const [yesBal, noBal] = await Promise.all([
+      readRawAta(pmClient.yesMint(alloc.market)),
+      readRawAta(pmClient.noMint(alloc.market)),
+    ]);
+    const canClaim = rule.resolved && Boolean(mkt?.resolved);
+    const redeemAmt = canClaim
+      ? mkt?.winningSide === 1
+        ? yesBal
+        : mkt?.winningSide === 2
+          ? noBal
+          : 0n
+      : !isResolved
+        ? yesBal < noBal
+          ? yesBal
+          : noBal
+        : 0n;
+
+    if (redeemAmt > 0n) {
+      try {
+        const redeemTx = await buildDeallocateFromMarketTx({
+          vaultId: VAULT_ID,
+          caller: keeper.publicKey,
+          market: alloc.market,
+          sharesToBurn: 0n,
+          redeemAmountRaw: redeemAmt,
+          isClaimWinnings: canClaim,
+          collateralMint,
+        });
+        const sig = await sendAndConfirmTransaction(connection, redeemTx, [keeper]);
+        didDeallocate = true;
+        console.log(
+          `[lp-keeper] ${canClaim ? "Claimed" : "Redeemed"} ${redeemAmt.toString()} raw from ${alloc.market.toBase58().slice(0, 8)} (${sig})`
+        );
+      } catch (err: any) {
+        console.warn(`[lp-keeper] Redeem/claim failed for ${alloc.market.toBase58()}:`, err?.message);
       }
     }
   }
 
-  // 2. Allocate idle buffer excess into thin active markets
+  // Re-fetch vault & allocations after deallocation so freed idle USDC rotates immediately in the same tick.
+  if (didDeallocate) {
+    const [refreshedVault, refreshedAllocs, refreshedClock] = await Promise.all([
+      fetchLpVault(connection, VAULT_ID, collateralMint),
+      fetchAllVaultAllocations(connection, vault.publicKey),
+      fetchOnChainClockSeconds(connection),
+    ]);
+    if (refreshedVault) vault = refreshedVault;
+    allocations = refreshedAllocs;
+    allocByMarket = new Map(allocations.map((a) => [a.market.toBase58(), a]));
+    nowSec = refreshedClock;
+  }
+
+  // 2. Allocate idle buffer excess into thin active / new predictive markets
   const totalAssets = Number(vault.totalAssetsRaw) / 1e6;
   const minIdle = (totalAssets * vault.minIdleBufferBps) / 10_000;
   let availableToDeploy = Number(vault.idleUsdcRaw) / 1e6 - minIdle;
@@ -142,23 +224,36 @@ async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmC
   };
   const allMarkets = await ns.market.all();
 
-  for (const m of allMarkets) {
+  const candidates = allMarkets
+    .map((m) => {
+      const addr = m.publicKey.toBase58();
+      const rule = rulesMap.get(addr);
+      if (!rule || rule.resolved) return null;
+
+      const st = marketState(m.account, nowSec);
+      const ruleSecsLeft = rule.expiry - nowSec;
+      if (st.resolved || st.expired || st.secondsLeft < vault.minSecondsToExpiry || ruleSecsLeft < vault.minSecondsToExpiry) {
+        return null;
+      }
+
+      const poolDepth = (st.x + st.y) / 2_000_000;
+      if (poolDepth >= TARGET_POOL_DEPTH_USDC) return null;
+
+      const existing = allocByMarket.get(addr);
+      if (existing && nowSec - existing.lastActionTs < vault.allocCooldownSecs) return null;
+
+      const existingPrincipal = existing ? Number(existing.principalUsdcRaw) / 1e6 : 0;
+      const maxHeadroom = Math.min(maxPerMarket - existingPrincipal, TARGET_POOL_DEPTH_USDC - poolDepth);
+      if (maxHeadroom < MIN_ALLOCATE_USDC) return null;
+
+      return { market: m.publicKey, addr, poolDepth, secondsLeft: st.secondsLeft, maxHeadroom };
+    })
+    .filter((c): c is NonNullable<typeof c> => c !== null)
+    .sort((a, b) => a.poolDepth - b.poolDepth || b.secondsLeft - a.secondsLeft);
+
+  for (const c of candidates) {
     if (availableToDeploy < MIN_ALLOCATE_USDC) break;
-    const addr = m.publicKey.toBase58();
-    const rule = rulesMap.get(addr);
-    if (!rule || rule.resolved) continue;
-
-    const st = marketState(m.account, nowSec);
-    if (st.resolved || st.expired || st.secondsLeft < vault.minSecondsToExpiry) continue;
-
-    const poolDepth = (st.x + st.y) / 2_000_000;
-    if (poolDepth >= TARGET_POOL_DEPTH_USDC) continue;
-
-    const existing = allocByMarket.get(addr);
-    if (existing && nowSec - existing.lastActionTs < vault.allocCooldownSecs) continue;
-
-    const existingPrincipal = existing ? Number(existing.principalUsdcRaw) / 1e6 : 0;
-    const headroom = Math.min(maxPerMarket - existingPrincipal, TARGET_POOL_DEPTH_USDC - poolDepth, availableToDeploy);
+    const headroom = Math.min(c.maxHeadroom, availableToDeploy);
     if (headroom < MIN_ALLOCATE_USDC) continue;
 
     const amountUsdc = Number(headroom.toFixed(2));
@@ -166,15 +261,17 @@ async function runTick(connection: Connection, keeper: Keypair, pmClient: PmAmmC
       const tx = await buildAllocateToMarketTx({
         vaultId: VAULT_ID,
         keeperAuthority: keeper.publicKey,
-        market: m.publicKey,
+        market: c.market,
         amountUsdc,
         collateralMint,
       });
       const sig = await sendAndConfirmTransaction(connection, tx, [keeper]);
       availableToDeploy -= amountUsdc;
-      console.log(`[lp-keeper] Allocated $${amountUsdc} -> ${addr.slice(0, 8)} (${sig})`);
+      console.log(
+        `[lp-keeper] Allocated $${amountUsdc} -> ${c.addr.slice(0, 8)} (depth=$${c.poolDepth.toFixed(1)}, ttl=${c.secondsLeft}s) (${sig})`
+      );
     } catch (err: any) {
-      console.warn(`[lp-keeper] Allocate failed for ${addr}:`, err?.message);
+      console.warn(`[lp-keeper] Allocate failed for ${c.addr}:`, err?.message);
     }
   }
 }

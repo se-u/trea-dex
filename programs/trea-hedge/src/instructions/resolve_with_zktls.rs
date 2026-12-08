@@ -6,8 +6,8 @@ use anchor_lang::solana_program::sysvar::instructions::{
 };
 
 use crate::constants::{
-    AUTHORITY_SEED, MARKET_RULE_SEED, PM_AMM_PROGRAM_ID, RECLAIM_VERIFIER_SEED,
-    RULE_KIND_EVENT_ZKTLS,
+    ADMIN_DISPUTE_GRACE_SECS, AUTHORITY_SEED, MARKET_RULE_SEED, PM_AMM_PROGRAM_ID,
+    RECLAIM_VERIFIER_SEED, RULE_KIND_EVENT_ZKTLS,
 };
 use crate::errors::ResolverError;
 use crate::pm_amm_cpi::{cpi_resolve_market, PmAmmSide};
@@ -232,6 +232,61 @@ pub fn resolve_with_zktls(
     Ok(())
 }
 
+/// Enforces the 24-hour post-expiry dispute grace period before admin fallback resolution.
+pub fn check_admin_dispute_grace_elapsed(expiry: i64, now: i64) -> Result<()> {
+    let unlock_ts = expiry
+        .checked_add(ADMIN_DISPUTE_GRACE_SECS)
+        .ok_or(ResolverError::MathOverflow)?;
+    require!(now >= unlock_ts, ResolverError::GracePeriodNotElapsed);
+    Ok(())
+}
+
+pub fn admin_resolve_after_grace(
+    ctx: Context<AdminResolveAfterGrace>,
+    yes_wins: bool,
+) -> Result<()> {
+    let rule = &mut ctx.accounts.market_rule;
+    let verifier = &ctx.accounts.reclaim_verifier;
+    let clock = Clock::get()?;
+
+    require!(!rule.resolved, ResolverError::AlreadyResolved);
+    require!(
+        rule.rule_kind == RULE_KIND_EVENT_ZKTLS,
+        ResolverError::InvalidRuleKind
+    );
+    require!(
+        verifier.authority != Pubkey::default()
+            && verifier.authority == ctx.accounts.admin.key(),
+        ResolverError::UnauthorizedVaultSigner
+    );
+    check_admin_dispute_grace_elapsed(rule.expiry, clock.unix_timestamp)?;
+
+    let winning_side = if yes_wins {
+        PmAmmSide::Yes
+    } else {
+        PmAmmSide::No
+    };
+    let market_key = rule.market;
+    let authority_seeds: &[&[u8]] = &[
+        AUTHORITY_SEED,
+        market_key.as_ref(),
+        &[rule.authority_bump],
+    ];
+
+    cpi_resolve_market(
+        &ctx.accounts.pm_amm_program.to_account_info(),
+        &ctx.accounts.resolver_authority.to_account_info(),
+        &ctx.accounts.market.to_account_info(),
+        winning_side,
+        &[authority_seeds],
+    )?;
+
+    rule.resolved = true;
+    rule.winning_yes = yes_wins;
+    rule.resolved_at = clock.unix_timestamp;
+    Ok(())
+}
+
 #[derive(Accounts)]
 pub struct ResolveWithZkTls<'info> {
     #[account(
@@ -283,6 +338,40 @@ pub struct ConfigureReclaimVerifier<'info> {
     pub reclaim_verifier: Account<'info, ReclaimVerifier>,
 
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct AdminResolveAfterGrace<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [RECLAIM_VERIFIER_SEED],
+        bump = reclaim_verifier.bump,
+    )]
+    pub reclaim_verifier: Account<'info, ReclaimVerifier>,
+
+    #[account(
+        mut,
+        seeds = [MARKET_RULE_SEED, market.key().as_ref()],
+        bump = market_rule.bump,
+        has_one = market,
+    )]
+    pub market_rule: Account<'info, MarketRule>,
+
+    /// CHECK: Zero-data PDA authority verified by seeds & bump.
+    #[account(
+        seeds = [AUTHORITY_SEED, market.key().as_ref()],
+        bump = market_rule.authority_bump
+    )]
+    pub resolver_authority: UncheckedAccount<'info>,
+
+    /// CHECK: `pm_amm` market account updated by CPI.
+    #[account(mut)]
+    pub market: UncheckedAccount<'info>,
+
+    /// CHECK: Exact `pm_amm` program ID constraint.
+    #[account(address = PM_AMM_PROGRAM_ID)]
+    pub pm_amm_program: UncheckedAccount<'info>,
 }
 
 #[cfg(test)]
@@ -355,5 +444,14 @@ mod tests {
             verify_reclaim_zktls_proof(&cond_hash, &cond_hash, &[0u8; 64], payload_true, &pk, true, None)
                 .unwrap_err();
         assert!(err_zero_sig.to_string().contains("InvalidZkTlsProof"));
+    }
+
+    #[test]
+    fn test_admin_dispute_grace_guard() {
+        let expiry = 1_700_000_000i64;
+        let err = check_admin_dispute_grace_elapsed(expiry, expiry + ADMIN_DISPUTE_GRACE_SECS - 1)
+            .unwrap_err();
+        assert!(err.to_string().contains("GracePeriodNotElapsed"));
+        check_admin_dispute_grace_elapsed(expiry, expiry + ADMIN_DISPUTE_GRACE_SECS).unwrap();
     }
 }

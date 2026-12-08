@@ -33,14 +33,12 @@ import {
   type SupportedPerpAsset,
 } from "./lib/velocity-perps";
 import { decodeMarketName, fetchAllPmAmmMarkets, marketState, quoteSwap } from "./lib/predictive";
-import { recordOrderHistory } from "./lib/supabase";
+import { fetchWeeklyTokenUsage, recordOrderHistory } from "./lib/supabase";
 import { confirmSignature } from "./lib/confirmTx";
 
 import {
   AgentItem,
-  AiCreditBalance,
   AppNotification,
-  CreditPurchaseRecord,
   ExecutionMode,
   PaperTrade,
   PendingTradeAction,
@@ -58,7 +56,6 @@ import { makeWelcomeMsg, useChatSessions } from "./hooks/useChatSessions";
 import {
   callMcpTool,
   confirmStrategy,
-  fetchCredits,
   fetchCronLogs,
   fetchNotifications,
   fetchPaperTrades,
@@ -67,14 +64,12 @@ import {
   grantPermit,
   initAgentWallet,
   markNotificationsRead,
-  purchaseCreditsWithAgent,
   revokePermit,
   sendChatMessage,
   setSecurityMode,
   startStrategyCron,
   stopStrategyCron,
   tickStrategyCron,
-  verifyCreditPurchase,
 } from "./lib/api";
 
 export function App() {
@@ -96,8 +91,8 @@ export function App() {
     permitActive,
     executionMode,
     onChainPermit,
-    creditBalance,
-    creditLoading,
+    tokenUsage,
+    tokenUsageLoading,
     selectedModel,
     loadingAgents,
     treasolAgents,
@@ -118,8 +113,8 @@ export function App() {
     setPermitActive,
     setExecutionMode,
     setOnChainPermit,
-    setCreditBalance,
-    setCreditLoading,
+    setTokenUsage,
+    setTokenUsageLoading,
     setSelectedModel,
     setLoadingAgents,
     setTreasolAgents,
@@ -206,13 +201,13 @@ export function App() {
         setPermitActive(false);
         setNotifications([]);
         setUnreadCount(0);
-        setCreditBalance(null);
-        setCreditLoading(false);
+        setTokenUsage(null);
+        setTokenUsageLoading(false);
         setLoadingAgents(false);
         return;
       }
       setLoadingAgents(true);
-      setCreditLoading(true);
+      setTokenUsageLoading(true);
       try {
         const [strats, _agentData, permitData] = await Promise.all([
           fetchStrategyList().catch(() => null),
@@ -234,22 +229,23 @@ export function App() {
         }
 
         try {
-          const [notifData, creditData] = await Promise.all([
+          setTokenUsageLoading(true);
+          const [notifData, usageData] = await Promise.all([
             fetchNotifications(walletAddress).catch(() => null),
-            fetchCredits(walletAddress).catch(() => null),
+            fetchWeeklyTokenUsage(walletAddress).catch(() => null),
           ]);
           if (Array.isArray(notifData?.notifications)) {
             setNotifications(notifData.notifications);
             setUnreadCount(Number(notifData.unreadCount) || 0);
           }
-          if (creditData?.success) {
-            setCreditBalance(creditData);
+          if (usageData) {
+            setTokenUsage(usageData);
           }
         } catch {
           setOnChainPermit(null);
           setPermitActive(false);
         } finally {
-          setCreditLoading(false);
+          setTokenUsageLoading(false);
         }
       } catch {
         setWalletBalance({ sol: 0, usdc: 0, isLiveRpc: false });
@@ -350,125 +346,6 @@ export function App() {
     } catch { }
   };
 
-  const handlePurchaseCredits = async (
-    credits: number,
-    paymentSource: "agent_wallet" | "main_wallet" = "main_wallet",
-    paymentAsset: "SOL" | "USDC" | "dUSDC" = "SOL"
-  ) => {
-    if (!walletAddress) {
-      throw new Error("Connect wallet first");
-    }
-
-    if (paymentSource === "agent_wallet") {
-      const data = await purchaseCreditsWithAgent({
-        walletAddress,
-        packageId: String(credits),
-        paymentAsset,
-      });
-      if (!data.success) {
-        throw new Error(data.error || `Failed to pay AI credits with Agent Wallet ${paymentAsset}`);
-      }
-      setCreditBalance(data.credits);
-      refreshAgentWallet(walletAddress);
-      return { purchase: data.purchase, credits: data.credits };
-    }
-
-    const activeAccount =
-      creditBalance ||
-      (await fetchCredits(walletAddress));
-    const treasury = activeAccount.treasuryAddress;
-    if (!treasury) {
-      throw new Error("Treasury address unavailable");
-    }
-
-    const priceSol = credits * (activeAccount.pricing?.solPerCredit ?? 0.001);
-    const priceUsd = credits * (activeAccount.pricing?.usdPerCredit ?? 0.1);
-    let txSignature = "";
-
-    if (paymentAsset === "SOL") {
-      const lamports = Math.round(priceSol * LAMPORTS_PER_SOL);
-      if (walletAdapterConnected && publicKey && sendTransaction) {
-        const tx = new Transaction().add(
-          SystemProgram.transfer({
-            fromPubkey: publicKey,
-            toPubkey: new PublicKey(treasury),
-            lamports,
-          })
-        );
-        txSignature = await sendTransaction(tx, connection);
-        await confirmSignature(connection, txSignature, "confirmed");
-      } else if (pollarAuth.isAuthenticated && pollarAuth.sendPayment) {
-        const outcome = await pollarAuth.sendPayment({
-          chain: "SOLANA",
-          destination: treasury,
-          amount: String(lamports),
-        });
-        if (outcome.status === "error") {
-          throw new Error(outcome.details || outcome.message || "Pollar SOL payment failed");
-        }
-        if (outcome.status === "cosign_pending") {
-          throw new Error("Payment requires Pollar cosign approval.");
-        }
-        txSignature = outcome.hash || "";
-      } else {
-        throw new Error("Main wallet signer is unavailable for native SOL transfer.");
-      }
-    } else {
-      const mintAddress = SPL_MINTS[paymentAsset];
-      const atomicAmount = BigInt(Math.round(priceUsd * 1_000_000));
-
-      if (walletAdapterConnected && publicKey && sendTransaction) {
-        const mintPubkey = new PublicKey(mintAddress);
-        const treasuryPubkey = new PublicKey(treasury);
-        const sourceAta = getAssociatedTokenAddressSync(mintPubkey, publicKey);
-        const treasuryAta = getAssociatedTokenAddressSync(mintPubkey, treasuryPubkey);
-
-        const [sourceAtaInfo, treasuryAtaInfo] = await Promise.all([
-          connection.getAccountInfo(sourceAta),
-          connection.getAccountInfo(treasuryAta),
-        ]);
-        if (!sourceAtaInfo) {
-          throw new Error(`No ${paymentAsset} token account found in connected main wallet.`);
-        }
-
-        const tx = new Transaction();
-        if (!treasuryAtaInfo) {
-          tx.add(createAssociatedTokenAccountIdempotentInstruction(publicKey, treasuryAta, treasuryPubkey, mintPubkey));
-        }
-        tx.add(createTransferInstruction(sourceAta, treasuryAta, publicKey, atomicAmount));
-        txSignature = await sendTransaction(tx, connection);
-        await confirmSignature(connection, txSignature, "confirmed");
-      } else if (pollarAuth.isAuthenticated && pollarAuth.sendPayment) {
-        const outcome = await pollarAuth.sendPayment({
-          chain: "SOLANA",
-          destination: treasury,
-          amount: atomicAmount.toString(),
-          mint: mintAddress,
-        });
-        if (outcome.status === "error") {
-          throw new Error(outcome.details || outcome.message || `Pollar ${paymentAsset} payment failed`);
-        }
-        if (outcome.status === "cosign_pending") {
-          throw new Error("Payment requires Pollar cosign approval.");
-        }
-        txSignature = outcome.hash || "";
-      } else {
-        throw new Error(`Main wallet signer is unavailable for ${paymentAsset} SPL transfer.`);
-      }
-    }
-
-    if (!txSignature) {
-      throw new Error("No transaction signature returned from wallet.");
-    }
-
-    const verifyData = await verifyCreditPurchase({ walletAddress, packageId: String(credits), paymentAsset, txSignature });
-    if (!verifyData.success) {
-      throw new Error(verifyData.error || `Failed to verify ${paymentAsset} payment on-chain`);
-    }
-    setCreditBalance(verifyData.credits);
-    return { purchase: verifyData.purchase, credits: verifyData.credits };
-  };
-
   const handleApprovePendingAction = async (_messageId: string, _action: PendingTradeAction) => {
     setMessages((prev) => [
       ...prev,
@@ -555,7 +432,7 @@ export function App() {
 
   const handleSendMessage = async (msgText: string) => {
     const textToSend = msgText.trim();
-    if (!textToSend || loading) return;
+    if (!textToSend || loading || !walletAddress) return;
 
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
@@ -643,44 +520,38 @@ export function App() {
         onChainContext,
       });
 
-      if (chatRes.status === 402) {
+      if (chatRes.status === 429) {
         const data = chatRes.data;
-        if (data?.credits) setCreditBalance(data.credits);
-        const starterPkg = (Array.isArray(data?.packages) ? data.packages[0] : null) || {
-          id: "starter",
-          credits: 50,
-          priceSol: 0.01,
-        };
-        const quickTopup: PendingTradeAction = {
-          id: `act-credit-${Date.now()}`,
-          tool: "buy_ai_credits",
-          args: {
-            ownerAddress: walletAddress,
-            packageId: starterPkg.id,
-            credits: starterPkg.credits,
-            amountSol: starterPkg.priceSol,
-            paymentSource: "agent_wallet",
+        if (data?.usage) setTokenUsage(data.usage);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `quota-${Date.now()}`,
+            sender: "treasol",
+            text:
+              data?.error ||
+              "Weekly AI token limit reached (100,000 tokens). Switch model to **Offline MCP (0 tok)** or wait for Monday UTC reset.",
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           },
-          summary: `TOP UP +${starterPkg.credits} AI Credits (${starterPkg.priceSol} SOL · Agent Wallet)`,
-          inputToken: "SOL",
-          outputToken: `${starterPkg.credits} CR`,
-          amountLabel: `${starterPkg.priceSol} SOL -> ${starterPkg.credits} Credits`,
-          slippageBps: 0,
-          status: "pending",
-        };
-        const lowCreditMsg: ChatMessage = {
-          id: `credit-empty-${Date.now()}`,
-          sender: "treasol",
-          text: `${data?.error || "Saldo AI Credit Anda habis."} Klik **Approve & Pay SOL** di bawah untuk isi **+${starterPkg.credits} AI Credits** (${starterPkg.priceSol} SOL), atau klik badge **Credits** di bar input untuk pilih paket & sumber wallet lain.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          pendingActions: [quickTopup],
-        };
-        setMessages((prev) => [...prev, lowCreditMsg]);
+        ]);
         return;
       }
 
       const data = chatRes.data;
-      if (data.credits) setCreditBalance(data.credits);
+      if (!chatRes.ok || !data) {
+        const errText = data?.error || "Copilot request failed. Please try again.";
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            sender: "treasol",
+            text: errText,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
+        return;
+      }
+      if (data.usage) setTokenUsage(data.usage);
       let attachedPreview: StrategyPreview | undefined = undefined;
 
       if (data.hasStrategy && data.strategy) {
@@ -764,14 +635,7 @@ export function App() {
   };
 
   const handleClearChat = () => {
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        sender: "treasol",
-        text: "Conversation reset. How can Treasol help you trade on Solana today?",
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-    ]);
+    setMessages([makeWelcomeMsg()]);
   };
 
   const handleSelectShortcut = (shortcut: PromptShortcut) => {
@@ -804,13 +668,33 @@ export function App() {
             {!sidebarCollapsed && (
               <LeftSidebar
                 leftSidebarPanelRef={leftSidebarPanelRef}
-              shortcuts={[]}
+                walletConnected={Boolean(walletAddress)}
+              shortcuts={[
+                {
+                  id: "audit-risk",
+                  iconType: "derive",
+                  label: "Audit My Risk",
+                  prompt: "Audit my open perp positions, balances, and liquidation risk",
+                },
+                {
+                  id: "sol-shield",
+                  iconType: "sol",
+                  label: "SOL 5x + Shield",
+                  prompt: "Analyze SOL 5x long $50 with Wick Shield",
+                },
+                {
+                  id: "pm-odds",
+                  iconType: "btc",
+                  label: "PM-AMM Odds",
+                  prompt: "Show active SOL pm-AMM pool odds and payout multipliers",
+                },
+              ]}
               currentPrompt={prompt}
               onPromptChange={setPrompt}
               onSubmitMessage={handleSendMessage}
               onSelectShortcut={handleSelectShortcut}
               onWhatCanDoClick={() => {
-                handleSendMessage("Explain automated funding rate arbitrage and trading agents on Solana");
+                handleSendMessage("Compare SOL Perps vs PM-AMM ROI and explain how Wick Shield works");
               }}
               loading={loading}
               messages={messages}
@@ -819,12 +703,8 @@ export function App() {
               onChangeExecutionMode={handleChangeExecutionMode}
               selectedModel={selectedModel}
               onSelectModel={setSelectedModel}
-              creditBalance={creditBalance}
-              creditLoading={creditLoading}
-              agentSolBalance={agentWallet?.balance?.sol ?? walletBalance?.sol ?? 0}
-              agentSplBalances={agentWallet?.splBalances ?? null}
-              canUseMainWallet={Boolean(walletAdapterConnected || (pollarAuth.isAuthenticated && pollarAuth.sendPayment))}
-              onPurchaseCredits={handlePurchaseCredits}
+              tokenUsage={tokenUsage}
+              tokenUsageLoading={tokenUsageLoading}
               sessions={chatSessions}
               activeSessionId={activeSessionId}
               onSelectSession={handleSelectSession}

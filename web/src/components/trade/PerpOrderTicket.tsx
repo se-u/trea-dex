@@ -10,6 +10,8 @@ import {
 } from "./MarginModeModal";
 import { AlertBanner, Modal, ModalBody, ModalHeader, Select, Tabs, TradeInput } from "../ui";
 import { ShieldIcon, TokenBadge } from "../ui/Icons";
+import { OutcomeCard } from "../outcomes/OutcomeCard";
+import type { MarketListItem } from "../../lib/predictive";
 import { OrderSideToggle } from "./OrderSideToggle";
 
 const PRO_ORDER_TYPES = [
@@ -53,8 +55,9 @@ interface PerpOrderTicketProps {
   hedgeMarketKey?: string;
   hedgeSelectedSide?: "yes" | "no";
   hedgeIsLiquidationGuard?: boolean;
-  liquidationGuardMarkets?: Array<{ key: string; title: string; subtitle?: string }>;
-  eventCatalystMarkets?: Array<{ key: string; title: string; subtitle?: string }>;
+  liquidationGuardMarkets?: Array<{ key: string; title: string; subtitle?: string; market?: MarketListItem }>;
+  eventCatalystMarkets?: Array<{ key: string; title: string; subtitle?: string; market?: MarketListItem }>;
+  chainNow?: number;
   onSelectHedgeMarket?: (key: string, side?: "yes" | "no") => void;
   selectedBookPrice?: { price: number; decimals?: number; nonce: number } | null;
   submitting: boolean;
@@ -132,6 +135,7 @@ export function PerpOrderTicket({
   hedgeIsLiquidationGuard,
   liquidationGuardMarkets = [],
   eventCatalystMarkets = [],
+  chainNow,
   onSelectHedgeMarket,
   selectedBookPrice = null,
   submitting,
@@ -145,6 +149,7 @@ export function PerpOrderTicket({
   const [accountType, setAccountType] = useState<AccountType>("Default");
   const [hedgeDialogOpen, setHedgeDialogOpen] = useState(false);
   const [hedgeFilterTab, setHedgeFilterTab] = useState<"all" | "event" | "guard">("all");
+  const [hedgeSearchQuery, setHedgeSearchQuery] = useState("");
   const [marginModalOpen, setMarginModalOpen] = useState(false);
   const [leverageModalOpen, setLeverageModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -710,124 +715,109 @@ export function PerpOrderTicket({
       <Modal
         open={hedgeDialogOpen}
         onClose={() => setHedgeDialogOpen(false)}
-        size="md"
+        size="2xl"
       >
         <ModalHeader
           title="Select Protection Hedge Market"
           onClose={() => setHedgeDialogOpen(false)}
         />
         <ModalBody className="space-y-3">
-          <Tabs
-            variant="segmented"
-            fullWidth
-            value={hedgeFilterTab}
-            onChange={setHedgeFilterTab}
-            items={[
-              {
-                value: "all",
-                label: `All (${liquidationGuardMarkets.length + eventCatalystMarkets.length})`,
-              },
-              {
-                value: "event",
-                label: `Event Catalyst (${eventCatalystMarkets.length})`,
-              },
-              {
-                value: "guard",
-                label: `Liquidation Guard (${liquidationGuardMarkets.length})`,
-              },
-            ]}
-          />
+          {(() => {
+            const q = hedgeSearchQuery.trim().toLowerCase();
+            const matchesSearch = (m: { key: string; title: string }) =>
+              !q || m.title.toLowerCase().includes(q) || m.key.toLowerCase().includes(q);
+            const filteredGuard = liquidationGuardMarkets.filter(matchesSearch);
+            const filteredEvent = eventCatalystMarkets.filter(matchesSearch);
+            const visibleMarkets =
+              hedgeFilterTab === "guard"
+                ? filteredGuard
+                : hedgeFilterTab === "event"
+                  ? filteredEvent
+                  : [...filteredGuard, ...filteredEvent];
 
-          <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
-            {(hedgeFilterTab === "all" || hedgeFilterTab === "guard") &&
-              liquidationGuardMarkets.map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  onClick={() => {
-                    onSelectHedgeMarket?.(m.key);
-                    setHedgeDialogOpen(false);
-                  }}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
-                    hedgeMarketKey === m.key
-                      ? "border-mint/60 bg-mint/10 text-mint"
-                      : "border-border bg-surface text-ink hover:border-border/80 hover:bg-card"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold">{m.title}</div>
-                    {m.subtitle && (
-                      <div className="mt-0.5 font-mono text-[10.5px] text-muted">
-                        {m.subtitle}
-                      </div>
-                    )}
-                  </div>
-                  <span className="shrink-0 rounded-md bg-mint/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-mint">
-                    Guard
-                  </span>
-                </button>
-              ))}
-
-            {(hedgeFilterTab === "all" || hedgeFilterTab === "event") &&
-              eventCatalystMarkets.map((m) => (
-                <div
-                  key={m.key}
-                  className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
-                    hedgeMarketKey === m.key
-                      ? "border-mint/60 bg-mint/10"
-                      : "border-border bg-surface hover:bg-card"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectHedgeMarket?.(m.key, "yes");
-                      setHedgeDialogOpen(false);
-                    }}
-                    className="min-w-0 flex-1 cursor-pointer text-left"
-                  >
-                    <div className="truncate font-semibold text-ink">{m.title}</div>
-                    {m.subtitle && (
-                      <div className="mt-0.5 font-mono text-[10.5px] text-muted">
-                        {m.subtitle}
-                      </div>
-                    )}
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectHedgeMarket?.(m.key, "yes");
-                        setHedgeDialogOpen(false);
-                      }}
-                      className="cursor-pointer rounded-md bg-mint/15 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-mint hover:bg-mint/25"
-                    >
-                      YES
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectHedgeMarket?.(m.key, "no");
-                        setHedgeDialogOpen(false);
-                      }}
-                      className="cursor-pointer rounded-md bg-red/15 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-red hover:bg-red/25"
-                    >
-                      NO
-                    </button>
-                  </div>
+            return (
+              <>
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <Tabs
+                    variant="segmented"
+                    value={hedgeFilterTab}
+                    onChange={setHedgeFilterTab}
+                    items={[
+                      {
+                        value: "all",
+                        label: `All (${filteredGuard.length + filteredEvent.length})`,
+                      },
+                      {
+                        value: "event",
+                        label: `Event Catalyst (${filteredEvent.length})`,
+                      },
+                      {
+                        value: "guard",
+                        label: `Liquidation Guard (${filteredGuard.length})`,
+                      },
+                    ]}
+                  />
+                  <input
+                    type="search"
+                    value={hedgeSearchQuery}
+                    onChange={(e) => setHedgeSearchQuery(e.target.value)}
+                    placeholder="Filter by title or PDA..."
+                    className="h-8 w-full rounded-lg border border-border bg-card px-3 text-xs text-ink placeholder:text-muted focus:border-mint/60 focus:outline-none sm:w-64"
+                  />
                 </div>
-              ))}
 
-            {((hedgeFilterTab === "all" &&
-              liquidationGuardMarkets.length === 0 &&
-              eventCatalystMarkets.length === 0) ||
-              (hedgeFilterTab === "event" && eventCatalystMarkets.length === 0) ||
-              (hedgeFilterTab === "guard" && liquidationGuardMarkets.length === 0)) && (
-              <div className="rounded-xl border border-border bg-surface px-4 py-6 text-center text-xs text-muted">
-                No matching hedge markets available.
-              </div>
-            )}
-          </div>
+                {visibleMarkets.length === 0 ? (
+                  <div className="rounded-xl border border-border bg-surface px-4 py-8 text-center text-xs text-muted">
+                    No matching hedge markets available.
+                  </div>
+                ) : (
+                  <div className="grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {visibleMarkets.map((m) =>
+                      m.market ? (
+                        <OutcomeCard
+                          key={m.key}
+                          market={m.market}
+                          chainNow={chainNow}
+                          isSelected={hedgeMarketKey === m.key}
+                          onSelect={() => {
+                            onSelectHedgeMarket?.(m.key);
+                            setHedgeDialogOpen(false);
+                          }}
+                          onPickOutcome={(outcome) => {
+                            onSelectHedgeMarket?.(m.key, outcome);
+                            setHedgeDialogOpen(false);
+                          }}
+                        />
+                      ) : (
+                        <button
+                          key={m.key}
+                          type="button"
+                          onClick={() => {
+                            onSelectHedgeMarket?.(m.key);
+                            setHedgeDialogOpen(false);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
+                            hedgeMarketKey === m.key
+                              ? "border-mint/60 bg-mint/10 text-mint"
+                              : "border-border bg-surface text-ink hover:border-border/80 hover:bg-card"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">{m.title}</div>
+                            {m.subtitle && (
+                              <div className="mt-0.5 font-mono text-[10.5px] text-muted">
+                                {m.subtitle}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      )
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </ModalBody>
       </Modal>
     </div>

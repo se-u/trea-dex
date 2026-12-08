@@ -2,7 +2,14 @@ import React from "react";
 import { ThinkingOrb } from "thinking-orbs";
 import { ArrowUpIcon, SparklesIcon, RefreshIcon, BoltIcon } from "../../ui/Icons";
 import { Select } from "../../ui";
-import { AiCreditBalance, ExecutionMode } from "../../../types";
+import { ExecutionMode, WeeklyTokenUsage } from "../../../types";
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1000) {
+    return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(n);
+}
 
 interface ChatComposerProps {
   currentPrompt: string;
@@ -13,10 +20,8 @@ interface ChatComposerProps {
   onSelectModel?: (model: string) => void;
   executionMode: ExecutionMode;
   onChangeExecutionMode?: (mode: ExecutionMode) => void;
-  creditsModalOpen: boolean;
-  onToggleCreditsModal: () => void;
-  creditBalance: AiCreditBalance | null;
-  creditLoading: boolean;
+  tokenUsage: WeeklyTokenUsage | null;
+  tokenUsageLoading: boolean;
   showClearChat: boolean;
   onClearChat?: () => void;
 }
@@ -30,10 +35,8 @@ export function ChatComposer({
   onSelectModel,
   executionMode,
   onChangeExecutionMode,
-  creditsModalOpen,
-  onToggleCreditsModal,
-  creditBalance,
-  creditLoading,
+  tokenUsage,
+  tokenUsageLoading,
   showClearChat,
   onClearChat,
 }: ChatComposerProps) {
@@ -45,7 +48,7 @@ export function ChatComposer({
   };
 
   return (
-    <div className="w-full rounded-[14px] bg-card border border-border focus-within:border-mint/50 transition-colors p-2.5 space-y-2">
+    <div className="w-full rounded-[14px] bg-transparent border border-border-hover shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] focus-within:border-mint/60 transition-colors p-2.5 space-y-2">
         <textarea
           className="w-full bg-transparent text-xs text-ink placeholder:text-muted resize-none outline-none leading-relaxed"
           rows={2}
@@ -65,12 +68,10 @@ export function ChatComposer({
               icon={<SparklesIcon size={11} />}
               menuMinWidth={190}
               options={[
-                { value: "gpt-oss-120b", label: "GPT-OSS 120B (2 cr)" },
-                { value: "qwen-3.8-27b", label: "Qwen 3.8 27B (1 cr)" },
-                { value: "gemini-3-flash-preview", label: "Gemini 3 Flash (2 cr)" },
-                { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash (2 cr)" },
-                { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Lite (1 cr)" },
-                { value: "deterministic-mcp", label: "Offline MCP (Free)" },
+                { value: "gpt-oss-120b", label: "GPT-OSS 120B (Cerebras)" },
+                { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+                { value: "gemini-2.5-flash-lite", label: "Gemini 2.5 Lite" },
+                { value: "deterministic-mcp", label: "Offline MCP (0 tok)" },
               ]}
               className="max-w-[140px] bg-panel py-1 text-[11px]"
             />
@@ -84,36 +85,40 @@ export function ChatComposer({
               </span>
             )}
 
-            <button
-              type="button"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer ${
-                creditsModalOpen
-                  ? "bg-hover border-mint/60 text-mint"
-                  : creditBalance && creditBalance.credits === 0
-                    ? "bg-red/15 border-red/40 text-red"
-                    : creditBalance && creditBalance.credits <= 3
-                      ? "bg-amber/15 border-amber/40 text-amber"
-                      : "bg-panel border-border text-muted hover:text-ink"
-              }`}
-              onClick={onToggleCreditsModal}
-              aria-expanded={creditsModalOpen}
-              title={
-                creditBalance
-                  ? `AI Credits: ${creditBalance.credits} cr. Top up with SOL, dUSDC, or USDC.`
-                  : "AI Credits"
-              }
-            >
-              <span className="inline-flex items-center text-mint">
-                <BoltIcon size={10} />
-              </span>
-              {creditLoading && !creditBalance ? (
-                <span className="inline-block w-7 h-2.5 rounded bg-hover animate-pulse" />
-              ) : (
-                <span className="font-mono">
-                  {creditBalance ? `${creditBalance.credits} cr` : "10 cr"}
+            {(() => {
+              const used = tokenUsage?.tokensUsed ?? 0;
+              const limit = tokenUsage?.tokenLimit ?? 100_000;
+              const ratio = limit > 0 ? used / limit : 0;
+              const isExhausted = Boolean(tokenUsage?.limitReached || ratio >= 1);
+              const isHigh = !isExhausted && ratio >= 0.8;
+              return (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-mono ${
+                    isExhausted
+                      ? "bg-red/15 border-red/40 text-red"
+                      : isHigh
+                        ? "bg-amber/15 border-amber/40 text-amber"
+                        : "bg-panel border-border text-muted"
+                  }`}
+                  title={
+                    tokenUsage
+                      ? `Weekly AI Token Usage: ${used.toLocaleString()} / ${limit.toLocaleString()} tokens (resets Monday UTC). Offline MCP uses 0 tokens.`
+                      : "Weekly AI Token Quota: 100k tokens/week per wallet (resets Monday UTC)."
+                  }
+                >
+                  <span className="inline-flex items-center text-mint">
+                    <BoltIcon size={10} />
+                  </span>
+                  {tokenUsageLoading && !tokenUsage ? (
+                    <span className="inline-block w-12 h-2.5 rounded bg-hover animate-pulse" />
+                  ) : (
+                    <span>
+                      {formatCompactTokens(used)} / {formatCompactTokens(limit)}
+                    </span>
+                  )}
                 </span>
-              )}
-            </button>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">

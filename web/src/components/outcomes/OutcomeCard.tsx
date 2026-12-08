@@ -5,6 +5,7 @@ import { decodeMarketName, marketState, type MarketListItem } from "../../lib/pr
 
 interface OutcomeCardProps {
   market: MarketListItem;
+  chainNow?: number;
   isSelected?: boolean;
   onSelect: () => void;
   onPickOutcome?: (outcome: "yes" | "no") => void;
@@ -22,11 +23,12 @@ function inferBadgeSymbol(title: string): string {
 
 export const OutcomeCard: React.FC<OutcomeCardProps> = ({
   market,
+  chainNow,
   isSelected = false,
   onSelect,
   onPickOutcome,
 }) => {
-  const st = marketState(market.account);
+  const st = marketState(market.account, chainNow);
   const title = decodeMarketName(market.account.name as any, market.publicKey.toBase58());
   const yesPct = Math.max(1, Math.min(99, Math.round(st.price * 100)));
   const noPct = 100 - yesPct;
@@ -56,9 +58,13 @@ export const OutcomeCard: React.FC<OutcomeCardProps> = ({
               {title}
             </div>
             <div className="mt-0.5 text-[11.5px] text-muted">
-              $PREDICT pm-AMM
-              {" · "}
-              {st.resolved ? "Resolved" : st.expired ? "Expired" : `${Math.ceil(st.secondsLeft / 60)}m left`}
+              {st.resolved ? (
+                "Resolved"
+              ) : st.expired ? (
+                <span className="font-medium text-amber">In Review</span>
+              ) : (
+                `${Math.ceil(st.secondsLeft / 60)}m left`
+              )}
             </div>
           </div>
         </div>

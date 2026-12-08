@@ -166,11 +166,9 @@ export async function fetchAllHedgePolicies(connection: Connection): Promise<Hed
   const discHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("account:HedgePolicy"));
   const discB64 = Buffer.from(new Uint8Array(discHash).slice(0, 8)).toString("base64");
 
-  const accounts = await connection
-    .getProgramAccounts(resolverProgramId, {
-      filters: [{ memcmp: { offset: 0, bytes: discB64, encoding: "base64" } }],
-    })
-    .catch(() => []);
+  const accounts = await connection.getProgramAccounts(resolverProgramId, {
+    filters: [{ memcmp: { offset: 0, bytes: discB64, encoding: "base64" } }],
+  });
 
   const policies: HedgePolicyInfo[] = [];
   for (const { pubkey, account } of accounts) {
@@ -418,6 +416,44 @@ export async function buildResolveWithZkTlsTx(params: {
 
   const tx = new Transaction().add(ed25519Ix, ix);
   tx.feePayer = params.payer;
+  tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
+  return { tx, marketRulePda };
+}
+
+/** Builds `admin_resolve_after_grace` tx for In-Review zkTLS markets after the 24h post-expiry grace period. */
+export async function buildAdminResolveAfterGraceTx(params: {
+  connection: Connection;
+  admin: PublicKey;
+  pmMarket: PublicKey;
+  yesWins: boolean;
+  reclaimVerifier?: PublicKey;
+}): Promise<{ tx: Transaction; marketRulePda: PublicKey }> {
+  const resolverProgramId = new PublicKey(PERP_PM_RESOLVER_PROGRAM_ID);
+  const pmProgramId = new PublicKey(PM_AMM_PROGRAM_ID);
+  const marketRulePda = deriveMarketRulePda(params.pmMarket);
+  const resolverAuthorityPda = deriveResolverAuthorityPda(params.pmMarket);
+  const reclaimVerifier = params.reclaimVerifier ?? deriveReclaimVerifierPda();
+
+  const disc = await anchorDiscriminator("admin_resolve_after_grace");
+  const data = Buffer.alloc(9);
+  disc.copy(data, 0);
+  data[8] = params.yesWins ? 1 : 0;
+
+  const ix = new TransactionInstruction({
+    programId: resolverProgramId,
+    keys: [
+      { pubkey: params.admin, isSigner: true, isWritable: false },
+      { pubkey: reclaimVerifier, isSigner: false, isWritable: false },
+      { pubkey: marketRulePda, isSigner: false, isWritable: true },
+      { pubkey: resolverAuthorityPda, isSigner: false, isWritable: false },
+      { pubkey: params.pmMarket, isSigner: false, isWritable: true },
+      { pubkey: pmProgramId, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+
+  const tx = new Transaction().add(ix);
+  tx.feePayer = params.admin;
   tx.recentBlockhash = (await params.connection.getLatestBlockhash("confirmed")).blockhash;
   return { tx, marketRulePda };
 }

@@ -23,6 +23,10 @@ import {
 } from "@velocity-exchange/sdk";
 
 import { envStr, loadRootEnv } from "./env";
+import { AnchorProvider, type Wallet } from "@coral-xyz/anchor";
+import { PmAmmClient, randomU48 } from "@pm-amm/sdk";
+import { fetchOnChainClockSeconds } from "../web/src/lib/predictive";
+import { buildCreateVelocityMarketTx, fetchMarketRulesMap, type VelocityRuleAsset } from "../web/src/lib/trea-hedge";
 
 loadRootEnv();
 
@@ -168,12 +172,13 @@ async function crankOracles(
   conn: Connection,
   oracles: Array<{ addr: string; asset?: "SOL" | "BTC" | "ETH" }>
 ): Promise<number> {
-  const [slot, prices, infos] = await Promise.all([
+  const [slot, prices, infos, chainNow] = await Promise.all([
     conn.getSlot("confirmed"),
     refreshCoinGeckoPrices(),
     conn.getMultipleAccountsInfo(oracles.map((o) => new PublicKey(o.addr))),
+    fetchOnChainClockSeconds(conn),
   ]);
-  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+  const nowSec = BigInt(chainNow);
 
   await Promise.all(
     oracles.map(async ({ addr, asset }, idx) => {
@@ -529,6 +534,106 @@ async function seedStablecoins(owner: string, usdc: number, usdt: number): Promi
   }
 }
 
+function formatUtcSlotTime(unixSec: number): string {
+  const d = new Date(unixSec * 1000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm} UTC`;
+}
+
+function makeKeeperWallet(kp: Keypair): Wallet {
+  return {
+    publicKey: kp.publicKey,
+    payer: kp,
+    signTransaction: async <T extends { partialSign?: (...args: unknown[]) => void; sign?: (...args: unknown[]) => void }>(
+      tx: T
+    ) => {
+      if ("version" in tx && typeof tx.sign === "function") tx.sign([kp]);
+      else if (typeof tx.partialSign === "function") tx.partialSign(kp);
+      return tx;
+    },
+    signAllTransactions: async <T extends { partialSign?: (...args: unknown[]) => void; sign?: (...args: unknown[]) => void }>(
+      txs: T[]
+    ) => {
+      for (const tx of txs) {
+        if ("version" in tx && typeof tx.sign === "function") tx.sign([kp]);
+        else if (typeof tx.partialSign === "function") tx.partialSign(kp);
+      }
+      return txs;
+    },
+  };
+}
+
+async function ensureRolling5mMarkets(
+  conn: Connection,
+  keeperKp: Keypair,
+  assets: VelocityRuleAsset[] = ["SOL", "BTC"],
+  lookaheadSlots = 3
+): Promise<number> {
+  const rulesMap = await fetchMarketRulesMap(conn).catch(() => new Map());
+  const nowSec = await fetchOnChainClockSeconds(conn);
+  const slotWindowSecs = 300;
+  // pm_amm requires a minimum market duration (>= 300s); align lookahead slots at least 5m ahead
+  const firstBoundary = Math.ceil((nowSec + slotWindowSecs) / slotWindowSecs) * slotWindowSecs;
+  const targetExpiries = Array.from(
+    { length: lookaheadSlots },
+    (_, idx) => firstBoundary + idx * slotWindowSecs
+  );
+
+  const usdcMint = new PublicKey(MAINNET_USDC_MINT);
+  const provider = new AnchorProvider(conn, makeKeeperWallet(keeperKp), { commitment: "confirmed" });
+  const pmClient = PmAmmClient.fromProvider(provider, PM_AMM_PROGRAM_ID, usdcMint, { commitment: "confirmed" });
+
+  const allRules = Array.from(rulesMap.values());
+  let created = 0;
+
+  for (const asset of assets) {
+    for (const targetExpiry of targetExpiries) {
+      const existing = allRules.find(
+        (r) =>
+          r.ruleKind === 1 &&
+          r.asset === asset &&
+          !r.resolved &&
+          Math.abs(r.expiry - targetExpiry) < 60
+      );
+      if (existing) {
+        const mktPk = new PublicKey(existing.market);
+        const mkt = await pmClient.accounts.market.fetchNullable(mktPk).catch(() => null);
+        if (mkt && Number(mkt.reserveYes?.toString?.() ?? mkt.reserveYes ?? 0) === 0) {
+          await seedStablecoins(keeperKp.publicKey.toBase58(), 1000, 0).catch(() => {});
+          await pmClient.send.depositLiquidity(mktPk, 200);
+          console.log(`[keeper] seeded initial 200 USDC liquidity for ${asset} (${existing.market})`);
+        }
+        continue;
+      }
+
+      const spot = cachedPrices[asset] || (asset === "BTC" ? 95000 : asset === "ETH" ? 3400 : 150);
+      await seedStablecoins(keeperKp.publicKey.toBase58(), 1000, 0).catch(() => {});
+      const targetRounded = spot >= 1000 ? Math.round(spot) : Number(spot.toFixed(2));
+      const built = await buildCreateVelocityMarketTx({
+        connection: conn,
+        payer: keeperKp.publicKey,
+        collateralMint: usdcMint,
+        marketId: randomU48(),
+        expiry: targetExpiry,
+        name: `${asset} 5m >= $${targetRounded} (${formatUtcSlotTime(targetExpiry)})`.slice(0, 64),
+        initialPriceBps: 5000,
+        asset,
+        targetPriceUsd: targetRounded,
+        isGreaterOrEqual: true,
+        initialLiquidityUsdc: 200,
+      });
+      const sig = await sendAndConfirmTransaction(conn, built.tx, [keeperKp], { commitment: "confirmed" });
+      await pmClient.send.depositLiquidity(built.marketPda, 200);
+      console.log(
+        `[keeper] created + seeded 5m slot for ${asset} (${formatUtcSlotTime(targetExpiry)}, ${built.marketPda.toBase58()}): ${sig}`
+      );
+      created++;
+    }
+  }
+  return created;
+}
+
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -550,11 +655,19 @@ async function main() {
   await ensureKeeperFunded(conn, keeperKp);
   await unpauseAndRaiseCap(conn);
   const slot = await crankOracles(conn, oracles);
+  const rolling5mEnabled =
+    !process.argv.includes("--no-rolling-5m") && envStr("ENABLE_ROLLING_5M", "1") !== "0";
   const filled = await fillOpenLimitOrders(conn, keeperKp);
   const resolved = await resolveExpiredVelocityMarkets(conn, keeperKp);
   const resolvedEvents = await resolveExpiredEventMarkets(conn, keeperKp);
+  const rolled5m = rolling5mEnabled
+    ? await ensureRolling5mMarkets(conn, keeperKp).catch((err) => {
+        console.warn("[keeper] ensureRolling5mMarkets error:", err?.message ?? err);
+        return 0;
+      })
+    : 0;
   console.log(
-    `[keeper] cranked ${oracles.length} Velocity oracles at slot ${slot} (CG prices: ${JSON.stringify(cachedPrices)}), filled=${filled}, resolved=${resolved}, resolvedEvents=${resolvedEvents} (ZKTLS_MODE=${ZKTLS_MODE})`
+    `[keeper] cranked ${oracles.length} Velocity oracles at slot ${slot} (CG prices: ${JSON.stringify(cachedPrices)}), filled=${filled}, resolved=${resolved}, resolvedEvents=${resolvedEvents}, rolled5m=${rolled5m} (ZKTLS_MODE=${ZKTLS_MODE})`
   );
 
   if (once) return;
@@ -575,6 +688,12 @@ async function main() {
         lastResolveMs = Date.now();
         await resolveExpiredVelocityMarkets(conn, keeperKp).catch(() => 0);
         await resolveExpiredEventMarkets(conn, keeperKp).catch(() => 0);
+        if (rolling5mEnabled) {
+          await ensureRolling5mMarkets(conn, keeperKp).catch((err) => {
+            console.warn("[keeper] ensureRolling5mMarkets error:", err?.message ?? err);
+            return 0;
+          });
+        }
       }
       console.log(`[keeper] cranked at slot ${s}`);
     } catch (err) {

@@ -123,6 +123,13 @@ pub mod trea_hedge {
         )
     }
 
+    pub fn admin_resolve_after_grace(
+        ctx: Context<AdminResolveAfterGrace>,
+        yes_wins: bool,
+    ) -> Result<()> {
+        instructions::admin_resolve_after_grace(ctx, yes_wins)
+    }
+
     pub fn register_hedge_policy(
         ctx: Context<RegisterHedgePolicy>,
         perp_market_index: u16,

@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
+import { useQuery } from "@tanstack/react-query";
 import { PM_AMM_COLLATERAL_MINT, PM_AMM_PROGRAM_ID, SOLANA_RPC_URL, getExplorerAddressUrl } from "../config";
-import { Badge, Card, Input } from "../components/ui";
+import { Badge, Card, CoinGeckoAttribution, Input } from "../components/ui";
 import { PageContainer } from "../components/layout/PageContainer";
 import {
   CheckIcon,
@@ -15,17 +16,17 @@ import {
 } from "../components/ui/Icons";
 import { fetchCoinGeckoSpotPrices } from "../lib/coingecko";
 import {
-  fetchAllPmAmmMarkets,
   marketState,
   type MarketListItem,
 } from "../lib/predictive";
+import { useChainNowQuery, usePmAmmMarketsQuery } from "../hooks/queries/usePmAmmQueries";
 import {
   fetchAllHedgePolicies,
   fetchMarketRulesMap,
   type HedgePolicyInfo,
   type MarketRuleInfo,
 } from "../lib/trea-hedge";
-import { fetchGlobalOrderHistory, type GlobalOrderHistoryRow } from "../lib/supabase";
+import { fetchGlobalOrderHistory } from "../lib/supabase";
 
 const READONLY_WALLET = {
   publicKey: PublicKey.default,
@@ -33,7 +34,6 @@ const READONLY_WALLET = {
   signAllTransactions: async <T,>(txs: T[]) => txs,
 } as unknown as Wallet;
 
-type CategoryFilter = "all" | "perps" | "pm";
 type TimeWindow = "24h" | "7d" | "30d" | "all";
 type SortField = "totalPnl" | "perpsPnl" | "pmPnl" | "volume";
 
@@ -102,14 +102,6 @@ export const LeaderboardView: React.FC = () => {
     );
   }, [connection]);
 
-  const [markets, setMarkets] = useState<MarketListItem[]>([]);
-  const [rulesMap, setRulesMap] = useState<Map<string, MarketRuleInfo>>(new Map());
-  const [policies, setPolicies] = useState<HedgePolicyInfo[]>([]);
-  const [orders, setOrders] = useState<GlobalOrderHistoryRow[]>([]);
-  const [spotPrices, setSpotPrices] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
-
-  const [category, setCategory] = useState<CategoryFilter>("all");
   const [windowFilter, setWindowFilter] = useState<TimeWindow>("30d");
   const [sortBy, setSortBy] = useState<SortField>("totalPnl");
   const [search, setSearch] = useState("");
@@ -117,32 +109,43 @@ export const LeaderboardView: React.FC = () => {
   const [copiedWallet, setCopiedWallet] = useState<string | null>(null);
   const pageSize = 10;
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const [mList, rMap, hPolicies, gOrders, spots] = await Promise.all([
-          fetchAllPmAmmMarkets(client).catch(() => []),
-          fetchMarketRulesMap(connection).catch(() => new Map<string, MarketRuleInfo>()),
-          fetchAllHedgePolicies(connection).catch(() => []),
-          fetchGlobalOrderHistory(500).catch(() => []),
-          fetchCoinGeckoSpotPrices().catch(() => ({} as Record<string, number>)),
-        ]);
-        if (!active) return;
-        setMarkets(mList);
-        setRulesMap(rMap);
-        setPolicies(hPolicies);
-        setOrders(gOrders);
-        setSpotPrices(spots);
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    load();
-    return () => {
-      active = false;
-    };
-  }, [client, connection]);
+  const { data: markets = [], isLoading: marketsLoading } = usePmAmmMarketsQuery(client);
+  const { data: chainNow } = useChainNowQuery(connection);
+
+  const { data: rulesMap = new Map<string, MarketRuleInfo>(), isLoading: rulesLoading } = useQuery({
+    queryKey: ["resolver", "marketRules"],
+    queryFn: () => fetchMarketRulesMap(connection),
+    staleTime: 60_000,
+    retry: 1,
+    retryDelay: 400,
+  });
+
+  const { data: policies = [], isLoading: policiesLoading } = useQuery<HedgePolicyInfo[]>({
+    queryKey: ["resolver", "hedgePolicies"],
+    queryFn: () => fetchAllHedgePolicies(connection),
+    staleTime: 60_000,
+    retry: 1,
+    retryDelay: 400,
+  });
+
+  const { data: orders = [], isLoading: ordersLoading } = useQuery({
+    queryKey: ["leaderboard", "globalOrders"],
+    queryFn: () => fetchGlobalOrderHistory(500),
+    staleTime: 60_000,
+    retry: 1,
+    retryDelay: 400,
+  });
+
+  const { data: spotPrices = {}, isLoading: spotsLoading } = useQuery<Record<string, number>>({
+    queryKey: ["coingecko", "spotPrices"],
+    queryFn: () => fetchCoinGeckoSpotPrices(),
+    staleTime: 60_000,
+    retry: 1,
+    retryDelay: 400,
+  });
+
+  const syncing = marketsLoading || rulesLoading || policiesLoading || ordersLoading || spotsLoading;
+  const loading = ordersLoading && policiesLoading;
 
   const entries = useMemo<LeaderboardEntry[]>(() => {
     const nowMs = Date.now();
@@ -154,6 +157,20 @@ export const LeaderboardView: React.FC = () => {
         : windowFilter === "30d"
         ? nowMs - 30 * 24 * 3600_000
         : 0;
+
+    const pmNowMs = chainNow ? chainNow * 1000 : nowMs;
+    const pmCutoffMs =
+      windowFilter === "24h"
+        ? pmNowMs - 24 * 3600_000
+        : windowFilter === "7d"
+        ? pmNowMs - 7 * 24 * 3600_000
+        : windowFilter === "30d"
+        ? pmNowMs - 30 * 24 * 3600_000
+        : 0;
+    const marketsByKey = new Map<string, MarketListItem>();
+    for (const mk of markets) {
+      marketsByKey.set(mk.publicKey.toBase58(), mk);
+    }
 
     const map = new Map<string, LeaderboardEntry>();
     const ensure = (wallet: string) => {
@@ -198,19 +215,20 @@ export const LeaderboardView: React.FC = () => {
     }
 
     for (const p of policies) {
+      if (pmCutoffMs > 0 && p.createdAt > 0 && p.createdAt * 1000 < pmCutoffMs) continue;
       const row = ensure(p.user);
       row.volumeUsd += p.hedgeStakeUsdc;
       row.tradeCount += 1;
 
-      const m = markets.find((mk) => mk.publicKey.toBase58() === p.pmMarket);
-      if (m) {
-        const st = marketState(m.account);
-        const rule = rulesMap.get(p.pmMarket);
-        const isResolved = st.resolved || Boolean(rule?.resolved);
+      const m = marketsByKey.get(p.pmMarket);
+      const rule = rulesMap.get(p.pmMarket);
+      if (m || rule) {
+        const st = m ? marketState(m.account, chainNow) : null;
+        const isResolved = Boolean(st?.resolved || rule?.resolved);
         if (!isResolved) {
           row.activeShields += 1;
         } else {
-          const winnerYes = st.winner ? st.winner === "yes" : Boolean(rule?.winningYes);
+          const winnerYes = st?.winner ? st.winner === "yes" : Boolean(rule?.winningYes);
           const won = winnerYes === p.hedgeIsYes;
           row.pmPnlUsd += won ? p.hedgeStakeUsdc * 0.96 : -p.hedgeStakeUsdc;
         }
@@ -222,11 +240,6 @@ export const LeaderboardView: React.FC = () => {
     }
 
     let list = Array.from(map.values());
-    if (category === "perps") {
-      list = list.filter((r) => r.perpsPnlUsd !== 0 || r.volumeUsd > 0);
-    } else if (category === "pm") {
-      list = list.filter((r) => r.pmPnlUsd !== 0 || r.activeShields > 0);
-    }
 
     const q = search.trim().toLowerCase();
     if (q) {
@@ -234,14 +247,20 @@ export const LeaderboardView: React.FC = () => {
     }
 
     list.sort((a, b) => {
-      if (sortBy === "perpsPnl") return b.perpsPnlUsd - a.perpsPnlUsd;
-      if (sortBy === "pmPnl") return b.pmPnlUsd - a.pmPnlUsd;
-      if (sortBy === "volume") return b.volumeUsd - a.volumeUsd;
-      return b.totalPnlUsd - a.totalPnlUsd || b.volumeUsd - a.volumeUsd;
+      if (sortBy === "perpsPnl") {
+        return b.perpsPnlUsd - a.perpsPnlUsd || b.volumeUsd - a.volumeUsd || a.wallet.localeCompare(b.wallet);
+      }
+      if (sortBy === "pmPnl") {
+        return b.pmPnlUsd - a.pmPnlUsd || b.activeShields - a.activeShields || b.volumeUsd - a.volumeUsd || a.wallet.localeCompare(b.wallet);
+      }
+      if (sortBy === "volume") {
+        return b.volumeUsd - a.volumeUsd || b.totalPnlUsd - a.totalPnlUsd || a.wallet.localeCompare(b.wallet);
+      }
+      return b.totalPnlUsd - a.totalPnlUsd || b.volumeUsd - a.volumeUsd || a.wallet.localeCompare(b.wallet);
     });
 
     return list;
-  }, [category, markets, orders, policies, rulesMap, search, sortBy, spotPrices, windowFilter]);
+  }, [chainNow, markets, orders, policies, rulesMap, search, sortBy, spotPrices, windowFilter]);
 
   const totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -296,34 +315,9 @@ export const LeaderboardView: React.FC = () => {
 
       <Card variant="card" className="p-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="flex items-center gap-1.5">
-            {(
-              [
-                { id: "all", label: "All Markets" },
-                { id: "perps", label: "Perps PnL" },
-                { id: "pm", label: "Prediction Market PnL" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setCategory(tab.id);
-                  setSortBy(
-                    tab.id === "perps" ? "perpsPnl" : tab.id === "pm" ? "pmPnl" : "totalPnl"
-                  );
-                  setPage(1);
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  category === tab.id
-                    ? "bg-mint/15 text-mint border border-mint/30"
-                    : "text-muted hover:text-ink hover:bg-hover/40 border border-transparent"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          <span className="text-xs font-medium text-muted">
+            Click any column header to sort by Total, Perps, Prediction Market PnL, or Volume
+          </span>
 
           <div className="relative w-full sm:w-64">
             <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">
@@ -482,9 +476,19 @@ export const LeaderboardView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-[11px] text-muted">
-          <span>
-            Showing {paged.length} of {entries.length} wallets · Perps PnL marked vs CoinGecko Spot
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              Showing {paged.length} of {entries.length} wallets · Perps PnL marked vs CoinGecko Spot
+            </span>
+            {syncing && (
+              <>
+                <span className="text-border">·</span>
+                <span className="text-mint">Syncing live data...</span>
+              </>
+            )}
+            <span className="text-border">·</span>
+            <CoinGeckoAttribution prefix="Spot prices by" />
+          </div>
           <div className="flex items-center gap-1.5 font-mono">
             <button
               type="button"

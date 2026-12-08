@@ -28,7 +28,7 @@ export function Tabs<T extends string = string>({
 }: TabsProps<T>) {
   const containerClass =
     variant === "segmented"
-      ? "inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.65)]"
+      ? `${fullWidth ? "grid w-full" : "inline-flex"} items-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.65)]`
       : "flex items-center gap-4 border-b border-border";
 
   return (
@@ -36,7 +36,7 @@ export function Tabs<T extends string = string>({
       role="tablist"
       data-ui="tabs"
       data-variant={variant}
-      className={`${containerClass} ${fullWidth && variant === "segmented" ? "grid w-full" : ""} ${className}`.trim()}
+      className={`${containerClass} ${className}`.trim()}
       style={
         fullWidth && variant === "segmented"
           ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }

@@ -31,7 +31,7 @@ import {
   useTopUpTradingSolMutation,
 } from "../hooks/mutations/usePmAmmMutations";
 import { useToastStore } from "../store/useToastStore";
-import { OutcomeProbabilityChart } from "../components/outcomes/OutcomeProbabilityChart";
+import { OutcomeLiveChartPanel } from "../components/outcomes/OutcomeLiveChartPanel";
 import { OutcomeProbabilityChartSkeleton } from "../components/outcomes/OutcomeProbabilityChart.skeleton";
 import { OutcomeTradeCard } from "../components/outcomes/OutcomeTradeCard";
 import { OutcomeTradeCardSkeleton } from "../components/outcomes/OutcomeTradeCard.skeleton";
@@ -327,7 +327,6 @@ export function OutcomeDetailView({
             className="shrink-0 gap-1 bg-panel font-medium"
           >
             <ChevronLeftIcon size={14} />
-            <span>Outcomes</span>
           </Button>
           <TokenBadge symbol={badge} size={22} />
           <div className="min-w-0">
@@ -335,8 +334,14 @@ export function OutcomeDetailView({
               <h1 className="truncate text-base font-semibold tracking-tight text-ink sm:text-lg">
                 {title}
               </h1>
-              <StatusBadge variant={isClosed ? "neutral" : "emerald"}>
-                {st.resolved ? "RESOLVED" : st.expired ? "EXPIRED" : "LIVE"}
+              <StatusBadge variant={st.resolved ? "neutral" : st.expired ? "amber" : "emerald"}>
+                {st.resolved
+                  ? "RESOLVED"
+                  : st.expired
+                    ? marketRule?.ruleKind === 2
+                      ? "IN REVIEW"
+                      : "EXPIRED"
+                    : "LIVE"}
               </StatusBadge>
               <StatusBadge variant={marketRule?.ruleKind === 2 ? "amber" : "mint"}>
                 {marketRule?.ruleKind === 2 ? "zkTLS Proof" : "Velocity Oracle"}
@@ -368,14 +373,20 @@ export function OutcomeDetailView({
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="flex flex-col gap-4 lg:col-span-8">
-          <OutcomeProbabilityChart
+          <OutcomeLiveChartPanel
+            connection={connection}
+            marketAddress={marketId}
             title={title}
+            endTs={market.account.endTs.toNumber()}
+            resolved={st.resolved}
+            winner={st.winner}
             yesPct={yesPct}
             noPct={noPct}
             volumeUsd={liqUsd}
             openInterestUsd={openInterestUsd}
             selectedSide={side}
             onSelectSide={setSide}
+            rule={marketRule}
           />
 
           <div className="overflow-hidden rounded-xl border border-border bg-card">

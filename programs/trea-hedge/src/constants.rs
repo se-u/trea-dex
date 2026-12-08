@@ -29,5 +29,6 @@ pub const VELOCITY_PRICE_EXPONENT: i32 = -8;
 pub const VELOCITY_ORACLE_MIN_LEN: usize = 24;
 
 pub const MAX_PRICE_AGE_SECS: u64 = 300;
+pub const ADMIN_DISPUTE_GRACE_SECS: i64 = 86_400; // 24h post-expiry grace before admin dispute fallback
 pub const DEFAULT_MAX_CONF_BPS: u16 = 100; // 1.00%
 pub const MAX_ALLOWED_CONF_BPS: u16 = 500; // 5.00% hard ceiling

@@ -6,7 +6,7 @@ export function makeWelcomeMsg(): ChatMessage {
   return {
     id: `welcome-${Date.now()}`,
     sender: "treasol",
-    text: "Welcome to Treasol! I'm your AI Trading Copilot on Solana.\n\nChat to inspect Velocity/Pyth prices, open hedged perp positions, or define scheduled/conditional strategies.",
+    text: "Welcome to Trea! I'm your Solana Trading Copilot.\n\nInspect live prices, audit position risk, or prefill hedged perp + Shield orders.",
     timestamp: "Just now",
   };
 }
@@ -22,10 +22,10 @@ function makeNewSession(): ChatSession {
 }
 
 async function upsertSession(walletAddress: string, session: ChatSession) {
-  if (!supabase) return;
+  if (!supabase || !walletAddress) return;
   await supabase.from("chat_sessions").upsert({
     id: session.id,
-    wallet_address: walletAddress || "anon",
+    wallet_address: walletAddress,
     title: session.title,
     messages: session.messages,
     archived: session.archived ?? false,
@@ -41,14 +41,13 @@ export function useChatSessions(walletAddress: string) {
 
   useEffect(() => {
     let cancelled = false;
-    const owner = walletAddress || "anon";
 
     async function load() {
-      if (supabase) {
+      if (supabase && walletAddress) {
         const { data, error } = await supabase
           .from("chat_sessions")
           .select("id, title, messages, archived, updated_at")
-          .eq("wallet_address", owner)
+          .eq("wallet_address", walletAddress)
           .order("updated_at", { ascending: false });
 
         if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
@@ -72,7 +71,7 @@ export function useChatSessions(walletAddress: string) {
       setChatSessions([fresh]);
       setActiveSessionId(fresh.id);
       setMessages(fresh.messages);
-      void upsertSession(owner, fresh);
+      void upsertSession(walletAddress, fresh);
     }
 
     void load();
@@ -101,7 +100,7 @@ export function useChatSessions(walletAddress: string) {
         return changedSession;
       });
       if (changedSession) {
-        void upsertSession(walletAddress || "anon", changedSession);
+        void upsertSession(walletAddress, changedSession);
       }
       return updated;
     });
@@ -112,7 +111,7 @@ export function useChatSessions(walletAddress: string) {
     setChatSessions((prev) => [fresh, ...prev]);
     setActiveSessionId(fresh.id);
     setMessages(fresh.messages);
-    void upsertSession(walletAddress || "anon", fresh);
+    void upsertSession(walletAddress, fresh);
   };
 
   const handleSelectSession = (sessionId: string) => {
@@ -127,7 +126,7 @@ export function useChatSessions(walletAddress: string) {
       prev.map((s) => {
         if (s.id !== sessionId) return s;
         const next = { ...s, title, updatedAt: new Date().toISOString() };
-        void upsertSession(walletAddress || "anon", next);
+        void upsertSession(walletAddress, next);
         return next;
       })
     );
@@ -138,14 +137,14 @@ export function useChatSessions(walletAddress: string) {
       prev.map((s) => {
         if (s.id !== sessionId) return s;
         const next = { ...s, archived: !s.archived, updatedAt: new Date().toISOString() };
-        void upsertSession(walletAddress || "anon", next);
+        void upsertSession(walletAddress, next);
         return next;
       })
     );
   };
 
   const handleDeleteSession = (sessionId: string) => {
-    if (supabase) {
+    if (supabase && walletAddress) {
       void supabase.from("chat_sessions").delete().eq("id", sessionId);
     }
     setChatSessions((prev) => {
@@ -156,7 +155,7 @@ export function useChatSessions(walletAddress: string) {
         setMessages(next[0].messages);
       }
       if (remaining.length === 0) {
-        void upsertSession(walletAddress || "anon", next[0]);
+        void upsertSession(walletAddress, next[0]);
       }
       return next;
     });

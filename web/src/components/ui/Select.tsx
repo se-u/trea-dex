@@ -5,6 +5,7 @@ import { CheckIcon, ChevronDownIcon } from "./Icons";
 export interface SelectOption<T extends string | number = string> {
   value: T;
   label: string;
+  icon?: React.ReactNode;
   disabled?: boolean;
 }
 
@@ -204,7 +205,9 @@ export function Select<T extends string | number = string>({
         className={`inline-flex cursor-pointer items-center justify-between text-ink outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${sizeCls} ${variantCls} ${className}`.trim()}
       >
         <span className="flex min-w-0 items-center gap-1.5 truncate">
-          {icon && <span className="shrink-0 text-muted">{icon}</span>}
+          {(selectedOption?.icon ?? icon) && (
+            <span className="shrink-0 text-muted">{selectedOption?.icon ?? icon}</span>
+          )}
           <span className="truncate">
             {selectedOption ? selectedOption.label : placeholder}
           </span>
@@ -260,7 +263,10 @@ export function Select<T extends string | number = string>({
                       : "text-ink/90 hover:bg-card"
                   }`}
                 >
-                  <span className="truncate">{opt.label}</span>
+                  <span className="flex min-w-0 items-center gap-2 truncate">
+                    {opt.icon && <span className="shrink-0">{opt.icon}</span>}
+                    <span className="truncate">{opt.label}</span>
+                  </span>
                   {isSelected && (
                     <span className="shrink-0 text-mint">
                       <CheckIcon size={12} />
